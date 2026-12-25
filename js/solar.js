@@ -1,4 +1,4 @@
-// SetAmp — Çevrimdışı Astronomik Güneş Konumu, Altın/Mavi Saat & Pencere Cephe Motoru
+// SetAmp — Çevrimdışı Astronomik Güneş Konumu, Bina/Engel Gölge & Cephe Işık Açısı Motoru
 // NOAA güneş konumu algoritması (her tarih ve koordinat için < 0.05° doğruluk, sıfır internet gereksinimi)
 (function (root) {
   const DEG2RAD = Math.PI / 180;
@@ -6,21 +6,30 @@
 
   const TR_CITIES = [
     { id: 'istanbul', name: 'İstanbul', lat: 41.0082, lng: 28.9784, tz: 3 },
+    { id: 'istanbul-beykoz', name: 'İstanbul / Beykoz Plato', lat: 41.1325, lng: 29.0942, tz: 3 },
     { id: 'ankara', name: 'Ankara', lat: 39.9334, lng: 32.8597, tz: 3 },
     { id: 'izmir', name: 'İzmir', lat: 38.4237, lng: 27.1428, tz: 3 },
     { id: 'antalya', name: 'Antalya', lat: 36.8969, lng: 30.7133, tz: 3 },
     { id: 'bodrum', name: 'Bodrum / Muğla', lat: 37.0344, lng: 27.4305, tz: 3 },
+    { id: 'fethiye', name: 'Fethiye / Göcek', lat: 36.6514, lng: 29.1264, tz: 3 },
+    { id: 'marmaris', name: 'Marmaris', lat: 36.8550, lng: 28.2742, tz: 3 },
     { id: 'kapadokya', name: 'Kapadokya / Nevşehir', lat: 38.6431, lng: 34.8289, tz: 3 },
     { id: 'alacati', name: 'Çeşme / Alaçatı', lat: 38.2849, lng: 26.3771, tz: 3 },
+    { id: 'ayvalik', name: 'Ayvalık / Balıkesir', lat: 39.3193, lng: 26.6934, tz: 3 },
     { id: 'kas', name: 'Kaş / Kalkan', lat: 36.2018, lng: 29.6377, tz: 3 },
     { id: 'bursa', name: 'Bursa', lat: 40.1885, lng: 29.0610, tz: 3 },
     { id: 'canakkale', name: 'Çanakkale', lat: 40.1553, lng: 26.4142, tz: 3 },
     { id: 'adana', name: 'Adana', lat: 37.0000, lng: 35.3213, tz: 3 },
+    { id: 'mersin', name: 'Mersin', lat: 36.8121, lng: 34.6415, tz: 3 },
     { id: 'gaziantep', name: 'Gaziantep', lat: 37.0662, lng: 37.3833, tz: 3 },
     { id: 'mardin', name: 'Mardin', lat: 37.3212, lng: 40.7245, tz: 3 },
     { id: 'sanliurfa', name: 'Şanlıurfa', lat: 37.1674, lng: 38.7955, tz: 3 },
     { id: 'trabzon', name: 'Trabzon', lat: 41.0027, lng: 39.7168, tz: 3 },
+    { id: 'rize', name: 'Rize / Artvin', lat: 41.0201, lng: 40.5234, tz: 3 },
     { id: 'eskisehir', name: 'Eskişehir', lat: 39.7767, lng: 30.5206, tz: 3 },
+    { id: 'sapanca', name: 'Sapanca / Sakarya', lat: 40.6914, lng: 30.2673, tz: 3 },
+    { id: 'bolu', name: 'Bolu / Abant', lat: 40.6050, lng: 31.2775, tz: 3 },
+    { id: 'edirne', name: 'Edirne', lat: 41.6772, lng: 26.5557, tz: 3 },
     { id: 'kars', name: 'Kars', lat: 40.6013, lng: 43.0975, tz: 3 }
   ];
 
@@ -29,6 +38,10 @@
 
   function normalizeDeg(deg) {
     return ((deg % 360) + 360) % 360;
+  }
+
+  function signedAngleDiff(fromDeg, toDeg) {
+    return ((toDeg - fromDeg + 540) % 360) - 180;
   }
 
   function azimuthToCompass(deg, full = false) {
@@ -76,7 +89,7 @@
    */
   function getSolarPosition(year, month, day, localMinutes, lat, lng, tzHours = 3) {
     const jd = toJulianDay(year, month, day, localMinutes, tzHours);
-    const jc = (jd - 2451545.0) / 36525.0; // Julian Century
+    const jc = (jd - 2451545.0) / 36525.0;
 
     const geomMeanLongSun = normalizeDeg(280.46646 + jc * (36000.76983 + jc * 0.0003032));
     const geomMeanAnomSun = 357.52911 + jc * (35999.05029 - 0.0001537 * jc);
@@ -120,7 +133,6 @@
     const zenith = Math.acos(cosZenith) * RAD2DEG;
     const rawElevation = 90 - zenith;
 
-    // Atmosferik kırılma düzeltmesi (ufuk civarında hassas gündoğumu/günbatımı)
     let refraction = 0;
     if (rawElevation > 85) {
       refraction = 0;
@@ -134,7 +146,6 @@
     }
     const elevation = rawElevation + refraction;
 
-    // Azimut (Kuzey = 0°, Doğu = 90°, Güney = 180°, Batı = 270°)
     let azimuth = 180;
     const denom = Math.cos(latRad) * Math.sin(zenith * DEG2RAD);
     if (Math.abs(denom) > 1e-6) {
@@ -146,42 +157,41 @@
     const shadowAzimuth = normalizeDeg(azimuth + 180);
     const shadowRatio = elevation > 1.5 ? 1 / Math.tan(elevation * DEG2RAD) : null;
 
-    // Işık karakteri ve tahmini Kelvin
     let phaseLabel = 'Gece';
     let phaseKey = 'NIGHT';
     let estKelvin = '—';
-    let setTip = 'Doğal gün ışığı yok; yapay ışık veya ay ışığı kurulumu gerekir.';
+    let setTip = 'Doğal gün ışığı yok; yapay ışık kurulumu gerekir.';
 
     if (elevation < -6) {
-      phaseLabel = 'Gece / Karanlık';
+      phaseLabel = 'Gece';
       phaseKey = 'NIGHT';
       estKelvin = '—';
-      setTip = 'Gökyüzü tamamen karanlık. Gece dış/iç ışık planına geçin.';
+      setTip = 'Gökyüzü tamamen karanlık. Gece ışık planına geçin.';
     } else if (elevation < 0) {
-      phaseLabel = 'Mavi Saat (Alacakaranlık)';
+      phaseLabel = 'Mavi Saat';
       phaseKey = 'BLUE';
-      estKelvin = '8500K–11000K';
-      setTip = 'Gökyüzü dengeli koyu mavi. Pratik ve sokak ışıklarıyla mükemmel kontrast; süre çok kısadır!';
+      estKelvin = '8500–11000K';
+      setTip = 'Koyu mavi alacakaranlık. Pratik ve sokak ışıklarıyla yüksek kontrast; süre kısadır.';
     } else if (elevation < 6) {
-      phaseLabel = 'Altın Saat (Golden Hour)';
+      phaseLabel = 'Altın Saat';
       phaseKey = 'GOLDEN';
-      estKelvin = '2900K–4000K';
-      setTip = 'Sıcak, yatay ve uzun gölgeli sinematik ışık. Düşük açıdan pencerelere derinlemesine girer.';
+      estKelvin = '2900–4000K';
+      setTip = 'Sıcak, yatay ve uzun gölgeli ışık. Pencerelere derin açıdan girer.';
     } else if (elevation < 22) {
       phaseLabel = 'Eğik Gün Işığı';
       phaseKey = 'LOW_DAY';
-      estKelvin = '4600K–5300K';
-      setTip = 'Güzel yan/arka açı verir; pencerelerden içeri direkt ışık vurabilir, difüzyon veya neg fill hazırlayın.';
+      estKelvin = '4600–5300K';
+      setTip = 'Belirgin yan/arka modelleme verir. Pencerelerde difüzyon veya neg fill hazır bulundurun.';
     } else if (elevation < 55) {
-      phaseLabel = 'Standart Gün Işığı';
+      phaseLabel = 'Gün Işığı';
       phaseKey = 'DAY';
-      estKelvin = '5500K–5800K';
-      setTip = 'Dengeli gün ışığı. Dış çekimde bounce/reflektör veya 8x8/12x12 difüzyon ile yüz yumuşatılır.';
+      estKelvin = '5500–5800K';
+      setTip = 'Dengeli gün ışığı. Dış çekimde bounce veya 8x8/12x12 difüzyon ile kontrast kontrol edilir.';
     } else {
-      phaseLabel = 'Sert Tepe Güneşi';
+      phaseLabel = 'Tepe Güneşi';
       phaseKey = 'HIGH_NOON';
-      estKelvin = '5800K–6000K';
-      setTip = 'Güneş çok tepede — göz altlarında sert gölge oluşturur. 12x12 / 20x20 overhead silk veya gölge çadırı önerilir.';
+      estKelvin = '5800–6000K';
+      setTip = 'Güneş tepede; göz altlarında sert gölge oluşur. Overhead silk veya gölge çadırı gerekir.';
     }
 
     return {
@@ -226,10 +236,9 @@
   }
 
   /**
-   * Seçilen günün tüm set ışık takvimini (Mavi Saat, Gündoğumu, Altın Saat, Tepe, Günbatımı) ve saatlik yayını hesaplar
+   * Seçilen günün tüm set ışık takvimini ve saatlik yayını hesaplar
    */
   function getDaySolarSummary(year, month, day, lat, lng, tzHours = 3) {
-    // 10 dakikalık adımlarla gün içi tepe noktasını bul
     let noonMin = 720;
     let maxElev = -90;
     for (let m = 0; m <= 1440; m += 10) {
@@ -239,7 +248,6 @@
         noonMin = m;
       }
     }
-    // Tepe noktasını 1 dakika hassasiyetine indir
     let bestNoon = noonMin;
     for (let m = Math.max(0, noonMin - 12); m <= Math.min(1440, noonMin + 12); m += 1) {
       const pos = getSolarPosition(year, month, day, m, lat, lng, tzHours);
@@ -251,7 +259,6 @@
     noonMin = bestNoon;
     const noonPos = getSolarPosition(year, month, day, noonMin, lat, lng, tzHours);
 
-    // Atmosferik kırılma dahil görünür gündoğumu/günbatımı: güneş diskinin üst kenarı ufukta (~ -0.3° görünür / -0.833° ham)
     const blueStartAM = findCrossingMinute(year, month, day, lat, lng, tzHours, -6, 0, noonMin, true);
     const sunriseMin = findCrossingMinute(year, month, day, lat, lng, tzHours, -0.3, 0, noonMin, true);
     const goldenEndAM = findCrossingMinute(year, month, day, lat, lng, tzHours, 6, 0, noonMin, true);
@@ -263,7 +270,6 @@
     const sunrisePos = sunriseMin !== null ? getSolarPosition(year, month, day, sunriseMin, lat, lng, tzHours) : null;
     const sunsetPos = sunsetMin !== null ? getSolarPosition(year, month, day, sunsetMin, lat, lng, tzHours) : null;
 
-    // Gündoğumu - günbatımı arası 20 dakikalık nokta yayı (pusula çizimi için)
     const arcPoints = [];
     const arcStart = sunriseMin !== null ? Math.floor(sunriseMin) : 360;
     const arcEnd = sunsetMin !== null ? Math.ceil(sunsetMin) : 1080;
@@ -276,12 +282,11 @@
       arcPoints.push({ minute: sunsetMin, azimuth: pEnd.azimuth, elevation: Math.max(0, pEnd.elevation), phaseKey: 'GOLDEN' });
     }
 
-    // Tam saatlik işaretçiler (pusula yayı üstünde 08, 10, 12, 14, 16...)
     const hourMarks = [];
     for (let h = 5; h <= 21; h++) {
       const p = getSolarPosition(year, month, day, h * 60, lat, lng, tzHours);
       if (p.elevation >= 0) {
-        hourMarks.push({ hour: h, label: String(h).padStart(2, '0'), azimuth: p.azimuth, elevation: p.elevation });
+        hourMarks.push({ hour: h, minute: h * 60, label: String(h).padStart(2, '0'), azimuth: p.azimuth, elevation: p.elevation });
       }
     }
 
@@ -306,19 +311,53 @@
   }
 
   /**
-   * Mekan / Pencere Cephesi Hesabı:
-   * Belirli bir yöne bakan (facingDeg: 0=K, 90=D, 180=G, 270=B) pencere veya dış cephenin
-   * gün içinde hangi saatler arasında direkt güneş alacağını hesaplar.
+   * Cephe / Pencere / Kamera Bakış Açısına Göre Işık İlişkisi (Ön / 3/4 / Yan / Kontr)
+   * axisDeg: Cephenin baktığı yön (0=K, 90=D, 180=G, 270=B)
+   */
+  function getSunSubjectRelation(sunAz, sunEl, axisDeg) {
+    if (sunEl < 0) {
+      return {
+        relDeg: 0,
+        absDeg: 0,
+        side: '',
+        key: 'BELOW',
+        label: 'Ufuk Altında',
+        shortLabel: 'Gece',
+        directIntoFacade: false
+      };
+    }
+    const rel = Math.round(signedAngleDiff(axisDeg, sunAz));
+    const abs = Math.abs(rel);
+    const side = rel > 8 ? 'Sağ' : rel < -8 ? 'Sol' : '';
+    const directIntoFacade = sunEl >= 2 && abs <= 75;
+
+    if (abs <= 25) {
+      return { relDeg: rel, absDeg: abs, side, key: 'FRONT', label: 'Tam Ön (Direkt Cephe)', shortLabel: 'Ön', directIntoFacade };
+    }
+    if (abs <= 65) {
+      return { relDeg: rel, absDeg: abs, side, key: 'THREE_QUARTER', label: `3/4 Çapraz ${side}`.trim(), shortLabel: `3/4 ${side}`.trim(), directIntoFacade };
+    }
+    if (abs <= 115) {
+      return { relDeg: rel, absDeg: abs, side, key: 'SIDE', label: `Yan Işık (${side || '90°'})`, shortLabel: `Yan ${side}`.trim(), directIntoFacade };
+    }
+    if (abs <= 150) {
+      return { relDeg: rel, absDeg: abs, side, key: 'BACK_THREE_QUARTER', label: `Arka Çapraz (${side})`, shortLabel: `Arka ${side}`.trim(), directIntoFacade: false };
+    }
+    return { relDeg: rel, absDeg: abs, side, key: 'BACK', label: 'Tam Kontr (Cephe Arkası)', shortLabel: 'Kontr', directIntoFacade: false };
+  }
+
+  /**
+   * Mekan / Pencere Cephesi Hesabı (0-359° hassas cephe desteği)
    */
   function getWindowSunWindow(year, month, day, lat, lng, tzHours, facingDeg, selectedMinute) {
     const face = normalizeDeg(facingDeg);
-    const halfFov = 75; // Cephenin önündeki etkin direkt güneş açısı (±75°)
+    const halfFov = 75;
     let startMin = null;
     let endMin = null;
 
     function isHitting(pos) {
-      if (pos.elevation < 2) return false; // 2° altı ufuk/bina engeli
-      const diff = Math.abs(((pos.azimuth - face + 540) % 360) - 180);
+      if (pos.elevation < 2) return false;
+      const diff = Math.abs(signedAngleDiff(face, pos.azimuth));
       return diff <= halfFov;
     }
 
@@ -332,9 +371,10 @@
 
     const curPos = getSolarPosition(year, month, day, selectedMinute, lat, lng, tzHours);
     const hittingNow = isHitting(curPos);
+    const relation = getSunSubjectRelation(curPos.azimuth, curPos.elevation, face);
 
     return {
-      facingDeg: face,
+      facingDeg: Math.round(face),
       facingCompass: azimuthToCompass(face, false),
       facingFull: azimuthToCompass(face, true),
       hasDirectSun: startMin !== null,
@@ -342,19 +382,237 @@
       endMin,
       durationMin: startMin !== null && endMin !== null ? (endMin - startMin) : 0,
       hittingNow,
+      relation,
       rangeText: startMin !== null ? `${formatMinutes(startMin)} – ${formatMinutes(endMin)}` : 'Direkt güneş almaz (gölge cephe)'
     };
+  }
+
+  /**
+   * Bina yüksekliği (m) ve mesafeden (m) engel yükseliş açısını (derece) hesaplar
+   */
+  function calcObstructionAngle(heightMeters, distanceMeters) {
+    const h = Math.max(0, Number(heightMeters) || 0);
+    const d = Math.max(0.5, Number(distanceMeters) || 1);
+    const deg = Math.atan2(h, d) * RAD2DEG;
+    return Math.round(Math.min(89, Math.max(0, deg)) * 10) / 10;
+  }
+
+  /**
+   * Bina / Tepe / Sokak Engel Gölge Hesabı:
+   * - obstacleMode: 'all' (tüm çevre ufuk engeli, ör. dar sokak) veya 'sector' (belirli yönde bina)
+   * - obstacleAngleDeg: engelin ufuktan açısal yüksekliği (derece)
+   * - obstacleAzDeg: engelin merkez yönü (0-359°, sadece sector modunda)
+   * - obstacleHalfWidthDeg: engelin sağ/sol açısal genişliği (varsayılan 45°, toplam 90° blok)
+   */
+  function getObstructionAnalysis(year, month, day, lat, lng, tzHours, options = {}) {
+    const angleDeg = Math.max(0, Math.min(89, Number(options.obstacleAngleDeg) || 0));
+    const mode = options.obstacleMode === 'all' ? 'all' : 'sector';
+    const centerAz = normalizeDeg(Number(options.obstacleAzDeg) || 225);
+    const halfWidth = Math.max(10, Math.min(180, Number(options.obstacleHalfWidthDeg) || 45));
+    const selectedMinute = Number.isFinite(Number(options.selectedMinute)) ? Number(options.selectedMinute) : 720;
+
+    const summary = getDaySolarSummary(year, month, day, lat, lng, tzHours);
+
+    if (angleDeg <= 0.5 || summary.sunriseMin === null || summary.sunsetMin === null) {
+      return {
+        active: false,
+        angleDeg,
+        mode,
+        centerAz,
+        halfWidth,
+        blockedNow: false,
+        blockedWindows: [],
+        firstDirectMin: summary.sunriseMin,
+        lastDirectMin: summary.sunsetMin,
+        directMinutes: summary.daylightMinutes,
+        nextDropMin: summary.sunsetMin,
+        nextClearMin: null,
+        minClearanceDeg: null,
+        summaryText: 'Engel kapalı — açık ufuk hesabı.'
+      };
+    }
+
+    function isInAzimuthSector(az) {
+      if (mode === 'all' || halfWidth >= 179) return true;
+      return Math.abs(signedAngleDiff(centerAz, az)) <= halfWidth;
+    }
+
+    function isBlockedPos(pos) {
+      if (pos.elevation < 0) return false; // Gece zaten ufuk altında
+      return isInAzimuthSector(pos.azimuth) && pos.elevation <= angleDeg;
+    }
+
+    const startScan = Math.max(0, Math.floor(summary.sunriseMin));
+    const endScan = Math.min(1440, Math.ceil(summary.sunsetMin));
+    const step = 2;
+
+    const blockedWindows = [];
+    let curWin = null;
+    let firstDirectMin = null;
+    let lastDirectMin = null;
+    let directCount = 0;
+    let minClearanceDeg = null;
+
+    for (let m = startScan; m <= endScan; m += step) {
+      const pos = getSolarPosition(year, month, day, m, lat, lng, tzHours);
+      if (pos.elevation < 0) continue;
+
+      const inSector = isInAzimuthSector(pos.azimuth);
+      if (inSector) {
+        const clearance = pos.elevation - angleDeg;
+        if (minClearanceDeg === null || clearance < minClearanceDeg) {
+          minClearanceDeg = Math.round(clearance * 10) / 10;
+        }
+      }
+
+      const blocked = inSector && pos.elevation <= angleDeg;
+      if (blocked) {
+        if (!curWin) {
+          // Giriş anını 0.5 dk hassasiyetine rafine et
+          let refinedStart = m;
+          if (m > startScan) {
+            for (let r = m - step; r <= m; r += 0.5) {
+              const rp = getSolarPosition(year, month, day, r, lat, lng, tzHours);
+              if (isBlockedPos(rp)) { refinedStart = r; break; }
+            }
+          }
+          curWin = { startMin: refinedStart, endMin: m, startAz: pos.azimuth, endAz: pos.azimuth };
+        } else {
+          curWin.endMin = m;
+          curWin.endAz = pos.azimuth;
+        }
+      } else {
+        if (curWin) {
+          let refinedEnd = m;
+          for (let r = m - step; r <= m; r += 0.5) {
+            const rp = getSolarPosition(year, month, day, r, lat, lng, tzHours);
+            if (!isBlockedPos(rp)) { refinedEnd = r; break; }
+          }
+          curWin.endMin = refinedEnd;
+          blockedWindows.push(curWin);
+          curWin = null;
+        }
+        if (firstDirectMin === null) firstDirectMin = m;
+        lastDirectMin = m;
+        directCount += step;
+      }
+    }
+    if (curWin) {
+      curWin.endMin = summary.sunsetMin;
+      blockedWindows.push(curWin);
+    }
+
+    const selPos = getSolarPosition(year, month, day, selectedMinute, lat, lng, tzHours);
+    const blockedNow = isBlockedPos(selPos);
+
+    // Seçili dakikadan sonraki ilk düşüş / ilk çıkış anı
+    let nextDropMin = null;
+    let nextClearMin = null;
+    for (const w of blockedWindows) {
+      if (w.startMin > selectedMinute && nextDropMin === null) {
+        nextDropMin = w.startMin;
+      }
+      if (selectedMinute >= w.startMin && selectedMinute <= w.endMin) {
+        // Eğer günbatımına kadar engelli kalmıyorsa çıkış saatini ver
+        if (summary.sunsetMin - w.endMin > 4) {
+          nextClearMin = w.endMin;
+        }
+      }
+    }
+
+    let summaryText = '';
+    if (blockedWindows.length === 0) {
+      summaryText = minClearanceDeg !== null
+        ? `Güneş gün boyu engelin üstünden geçer (en yakın +${minClearanceDeg}° boşluk).`
+        : 'Güneş bu yöndeki engelden geçmiyor.';
+    } else if (blockedNow) {
+      summaryText = nextClearMin !== null
+        ? `Şu an gölgede — ${formatMinutes(nextClearMin)}'de engelden çıkar (${formatDuration(nextClearMin - selectedMinute)}).`
+        : `Şu an engelin arkasında — gün sonuna kadar direkt güneş yok.`;
+    } else if (nextDropMin !== null) {
+      const rem = nextDropMin - selectedMinute;
+      summaryText = `${formatMinutes(nextDropMin)}'de engelin arkasına düşer (${formatDuration(rem)} kaldı).`;
+    } else if (lastDirectMin !== null && selectedMinute < startScan) {
+      summaryText = `Direkt güneş: ${formatMinutes(firstDirectMin)} – ${formatMinutes(lastDirectMin)} (${formatDuration(directCount)}).`;
+    } else {
+      summaryText = `Engel aralığı: ${blockedWindows.map((w) => `${formatMinutes(w.startMin)}–${formatMinutes(w.endMin)}`).join(', ')}`;
+    }
+
+    return {
+      active: true,
+      angleDeg,
+      mode,
+      centerAz,
+      halfWidth,
+      blockedNow,
+      blockedWindows,
+      firstDirectMin,
+      lastDirectMin,
+      directMinutes: directCount,
+      nextDropMin,
+      nextClearMin,
+      minClearanceDeg,
+      summaryText
+    };
+  }
+
+  /**
+   * Saatlik Güneş Çizelgesi (Set planlama ve mekan keşfi için)
+   */
+  function getHourlySchedule(year, month, day, lat, lng, tzHours = 3, options = {}) {
+    const facingDeg = Number.isFinite(Number(options.facingDeg)) ? Number(options.facingDeg) : 180;
+    const subjectHeight = Math.max(0.5, Number(options.subjectHeight) || 1.8);
+    const obstacleAngle = Math.max(0, Number(options.obstacleAngleDeg) || 0);
+    const obstacleMode = options.obstacleMode === 'all' ? 'all' : 'sector';
+    const obstacleAz = normalizeDeg(Number(options.obstacleAzDeg) || 225);
+    const obstacleHalfWidth = Math.max(10, Math.min(180, Number(options.obstacleHalfWidthDeg) || 45));
+
+    const summary = getDaySolarSummary(year, month, day, lat, lng, tzHours);
+    const startH = Math.max(4, Math.floor((summary.blueStartAM ?? 360) / 60));
+    const endH = Math.min(22, Math.ceil((summary.blueEndPM ?? 1140) / 60));
+
+    const rows = [];
+    for (let h = startH; h <= endH; h++) {
+      const minute = h * 60;
+      const pos = getSolarPosition(year, month, day, minute, lat, lng, tzHours);
+      const rel = getSunSubjectRelation(pos.azimuth, pos.elevation, facingDeg);
+      const inSector = obstacleMode === 'all' || obstacleHalfWidth >= 179 || Math.abs(signedAngleDiff(obstacleAz, pos.azimuth)) <= obstacleHalfWidth;
+      const blockedByObstacle = obstacleAngle > 0.5 && pos.elevation >= 0 && inSector && pos.elevation <= obstacleAngle;
+      const shadowMeters = pos.shadowRatio !== null ? Math.round(subjectHeight * pos.shadowRatio * 10) / 10 : null;
+
+      rows.push({
+        hour: h,
+        minute,
+        timeText: `${String(h).padStart(2, '0')}:00`,
+        azimuth: pos.azimuth,
+        compass: pos.compass,
+        elevation: pos.elevation,
+        shadowMeters,
+        shadowCompass: pos.shadowCompass,
+        relation: rel,
+        blockedByObstacle,
+        phaseKey: pos.phaseKey,
+        phaseLabel: pos.phaseLabel,
+        estKelvin: pos.estKelvin
+      });
+    }
+    return rows;
   }
 
   const api = {
     TR_CITIES,
     normalizeDeg,
+    signedAngleDiff,
     azimuthToCompass,
     formatMinutes,
     formatDuration,
     getSolarPosition,
     getDaySolarSummary,
-    getWindowSunWindow
+    getSunSubjectRelation,
+    getWindowSunWindow,
+    calcObstructionAngle,
+    getObstructionAnalysis,
+    getHourlySchedule
   };
 
   if (typeof module !== 'undefined' && module.exports) {

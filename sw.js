@@ -1,27 +1,12 @@
-const CACHE_NAME = 'setamp-pro-v27';
+const CACHE_NAME = 'setamp-solar-v29';
 const ASSETS = [
   './',
   './index.html',
   './css/styles.css',
-  './js/data-cables.js',
-  './js/data-fixtures.js',
-  './js/data-templates.js',
-  './js/calc.js',
   './js/solar.js',
   './js/solar-ui.js',
-  './js/distro-ui.js',
-  './js/app.js',
   './manifest.json',
-  './assets/icon.svg',
-  './assets/lamps/arri-hmi.jpg',
-  './assets/lamps/arri-skypanel.jpg',
-  './assets/lamps/aputure-cob.jpg',
-  './assets/lamps/godox-cob.jpg',
-  './assets/lamps/hard-panel.jpg',
-  './assets/lamps/led-tubes.svg',
-  './assets/lamps/flex-mat.svg',
-  './assets/lamps/tungsten-fresnel.svg',
-  './assets/lamps/dino-bank.svg'
+  './assets/icon.svg'
 ];
 
 self.addEventListener('install', (event) => {
@@ -40,7 +25,7 @@ self.addEventListener('activate', (event) => {
   self.clients.claim();
 });
 
-// Network-First: çevrimiçiyken her zaman güncel dosyayı al, çevrimdışıyken önbellekten sun
+// Network-First: çevrimiçiyken güncel dosyayı al, çevrimdışıyken önbellekten sun
 self.addEventListener('fetch', (event) => {
   if (event.request.method !== 'GET') return;
   event.respondWith(

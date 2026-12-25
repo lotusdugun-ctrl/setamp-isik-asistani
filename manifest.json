@@ -1,11 +1,11 @@
 {
-  "name": "SetAmp PRO — Işık Asistanı & Kamyon",
-  "short_name": "SetAmp PRO",
-  "description": "Sinema ve dizi setleri için kablo/amper risk hesaplayıcı, aktif lamba kapasite kataloğu, kamyon envanteri, paydos sayımı ve sarf malzeme takip uygulaması.",
+  "name": "SetAmp Solar — Güneş Yönü & Saat Enstrümanı",
+  "short_name": "SetAmp Solar",
+  "description": "Sinema ve fotoğraf çekimleri için çevrimdışı 360° güneş pusulası, yükseklik eğrisi, bina gölge hesabı, cephe ışık açısı, canlı AR kamera ve bulut sayacı.",
   "start_url": "./index.html",
   "display": "standalone",
-  "background_color": "#0B0D10",
-  "theme_color": "#0B0D10",
+  "background_color": "#0B0C0E",
+  "theme_color": "#0B0C0E",
   "orientation": "portrait-primary",
   "icons": [
     {

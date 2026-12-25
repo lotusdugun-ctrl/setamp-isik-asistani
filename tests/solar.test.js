@@ -64,4 +64,52 @@ const IST = { lat: 41.0082, lng: 28.9784, tz: 3 };
   assert.strictEqual(northWin.hasDirectSun, false, 'Kasım ayında Kuzey cephe direkt güneş almamalı');
 }
 
-console.log('✅ Tüm astronomik güneş, altın/mavi saat ve pencere cephe testleri başarıyla geçti!');
+// 4. Bina / Engel açısı ve gölgeye düşüş saati testleri
+{
+  // 20m yükseklik, 20m mesafe = 45° engel
+  assert.strictEqual(solar.calcObstructionAngle(20, 20), 45);
+  assert.ok(Math.abs(solar.calcObstructionAngle(18, 25) - 35.8) < 0.2);
+
+  // 21 Aralık İstanbul'da max güneş ~25.6°; 20°'lik tüm çevre engeli günün başını ve sonunu kesmeli
+  const obsAll = solar.getObstructionAnalysis(2026, 12, 21, IST.lat, IST.lng, IST.tz, {
+    obstacleAngleDeg: 20,
+    obstacleMode: 'all',
+    selectedMinute: 780 // 13:00 (güneş ~25.6° -> açık)
+  });
+  assert.strictEqual(obsAll.active, true);
+  assert.strictEqual(obsAll.blockedNow, false, '13:00 te güneş 25.6° > 20° engel olduğundan açık olmalı');
+  assert.ok(obsAll.nextDropMin > 780 && obsAll.nextDropMin < 1050, 'Güneş öğleden sonra 20° engelin arkasına düşmeli');
+  assert.ok(obsAll.blockedWindows.length >= 2, 'Sabah ve akşam iki engel gölgesi aralığı olmalı');
+
+  // 21 Haziran İstanbul'da öğlen 72° -> 25° güney binanın üstünden geçmeli
+  const obsSummer = solar.getObstructionAnalysis(2026, 6, 21, IST.lat, IST.lng, IST.tz, {
+    obstacleAngleDeg: 25,
+    obstacleMode: 'sector',
+    obstacleAzDeg: 180,
+    obstacleHalfWidthDeg: 35,
+    selectedMinute: 780
+  });
+  assert.strictEqual(obsSummer.blockedWindows.length, 0, 'Yazın öğlen güneşi 25° güney binanın üstünden geçmeli');
+  assert.ok(obsSummer.minClearanceDeg > 20);
+}
+
+// 5. Cephe / Kamera ışık ilişkisi & Saatlik çizelge testleri
+{
+  const front = solar.getSunSubjectRelation(185, 35, 180);
+  assert.strictEqual(front.key, 'FRONT');
+  const sideR = solar.getSunSubjectRelation(270, 30, 180);
+  assert.strictEqual(sideR.key, 'SIDE');
+  assert.strictEqual(sideR.side, 'Sağ');
+  const back = solar.getSunSubjectRelation(0, 20, 180);
+  assert.strictEqual(back.key, 'BACK');
+
+  const schedule = solar.getHourlySchedule(2026, 6, 21, IST.lat, IST.lng, IST.tz, {
+    facingDeg: 180,
+    subjectHeight: 1.8,
+    obstacleAngleDeg: 0
+  });
+  assert.ok(schedule.length >= 14, 'Yaz günü en az 14 saatlik çizelge satırı olmalı');
+  assert.ok(schedule.some((r) => r.hour === 13 && r.elevation > 70));
+}
+
+console.log('✅ Tüm astronomik güneş, engel gölgesi, ışık açısı ve saatlik çizelge testleri başarıyla geçti!');

@@ -1,9 +1,10 @@
-// SetAmp — Canlı AR Kamera Güneş Yolu, 360° Pusula, Pencere Cephe & Bulut Giriş/Çıkış Sayacı
+// SetAmp Solar — Bağımsız Güneş Yönü, Yükseklik Eğrisi, Bina Gölge, Canlı AR & Bulut Enstrümanı
 (function () {
   const Solar = window.SetSolar;
   if (!Solar) return;
 
-  const SOLAR_STORAGE_KEY = 'setamp_solar_state_v1';
+  const SOLAR_STORAGE_KEY = 'setamp_solar_state_v2';
+  const LEGACY_SOLAR_KEY = 'setamp_solar_state_v1';
   const DEG = Math.PI / 180;
 
   function esc(str) {
@@ -15,8 +16,18 @@
       .replace(/'/g, '&#39;');
   }
 
+  function uid() {
+    return `loc-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+  }
+
   function todayIso() {
     const d = new Date();
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  }
+
+  function addDaysIso(baseIso, deltaDays) {
+    const { year, month, day } = parseIsoDate(baseIso);
+    const d = new Date(year, month - 1, day + deltaDays);
     return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
   }
 
@@ -26,7 +37,7 @@
   }
 
   function parseIsoDate(iso) {
-    const parts = (iso || todayIso()).split('-').map(Number);
+    const parts = String(iso || todayIso()).split('-').map(Number);
     if (parts.length === 3 && parts[0] > 1990) {
       return { year: parts[0], month: parts[1], day: parts[2] };
     }
@@ -49,26 +60,8 @@
   }
 
   function loadSolarState() {
-    try {
-      const raw = localStorage.getItem(SOLAR_STORAGE_KEY);
-      if (raw) {
-        const p = JSON.parse(raw);
-        return {
-          cityId: p.cityId || 'istanbul',
-          locationName: p.locationName || 'İstanbul',
-          lat: Number(p.lat) || 41.0082,
-          lng: Number(p.lng) || 28.9784,
-          tz: Number.isFinite(Number(p.tz)) ? Number(p.tz) : 3,
-          dateIso: todayIso(),
-          minute: nowMinutes(),
-          windowFacing: Number.isFinite(Number(p.windowFacing)) ? Number(p.windowFacing) : 180,
-          cloudHistory: Array.isArray(p.cloudHistory) ? p.cloudHistory.slice(0, 8) : []
-        };
-      }
-    } catch (_) {
-      // ignore
-    }
-    return {
+    const defaults = {
+      theme: 'studio',
       cityId: 'istanbul',
       locationName: 'İstanbul',
       lat: 41.0082,
@@ -77,15 +70,57 @@
       dateIso: todayIso(),
       minute: nowMinutes(),
       windowFacing: 180,
+      subjectHeight: 1.8,
+      obstacleEnabled: false,
+      obstacleMode: 'sector',
+      obstacleHeight: 18,
+      obstacleDist: 25,
+      obstacleAngle: 35.8,
+      obstacleAz: 225,
+      obstacleHalfWidth: 45,
+      savedLocations: [],
       cloudHistory: []
     };
+
+    try {
+      const raw = localStorage.getItem(SOLAR_STORAGE_KEY) || localStorage.getItem(LEGACY_SOLAR_KEY);
+      if (raw) {
+        const p = JSON.parse(raw);
+        const h = Number.isFinite(Number(p.obstacleHeight)) ? Number(p.obstacleHeight) : defaults.obstacleHeight;
+        const dist = Number.isFinite(Number(p.obstacleDist)) ? Number(p.obstacleDist) : defaults.obstacleDist;
+        const ang = Number.isFinite(Number(p.obstacleAngle)) ? Number(p.obstacleAngle) : Solar.calcObstructionAngle(h, dist);
+        return {
+          ...defaults,
+          theme: ['studio', 'light', 'night'].includes(p.theme) ? p.theme : defaults.theme,
+          cityId: p.cityId || defaults.cityId,
+          locationName: p.locationName || defaults.locationName,
+          lat: Number(p.lat) || defaults.lat,
+          lng: Number(p.lng) || defaults.lng,
+          tz: Number.isFinite(Number(p.tz)) ? Number(p.tz) : defaults.tz,
+          windowFacing: Number.isFinite(Number(p.windowFacing)) ? Solar.normalizeDeg(Number(p.windowFacing)) : defaults.windowFacing,
+          subjectHeight: Number.isFinite(Number(p.subjectHeight)) ? Number(p.subjectHeight) : defaults.subjectHeight,
+          obstacleEnabled: Boolean(p.obstacleEnabled),
+          obstacleMode: p.obstacleMode === 'all' ? 'all' : 'sector',
+          obstacleHeight: h,
+          obstacleDist: dist,
+          obstacleAngle: ang,
+          obstacleAz: Number.isFinite(Number(p.obstacleAz)) ? Solar.normalizeDeg(Number(p.obstacleAz)) : defaults.obstacleAz,
+          obstacleHalfWidth: Number.isFinite(Number(p.obstacleHalfWidth)) ? Number(p.obstacleHalfWidth) : defaults.obstacleHalfWidth,
+          savedLocations: Array.isArray(p.savedLocations) ? p.savedLocations.slice(0, 20) : [],
+          cloudHistory: Array.isArray(p.cloudHistory) ? p.cloudHistory.slice(0, 8) : []
+        };
+      }
+    } catch (_) {
+      // ignore
+    }
+    return defaults;
   }
 
   const sState = loadSolarState();
 
   const live = {
-    subtab: 'camera', // 'camera' | 'cloud' | 'plan'
-    // AR Kamera & 3D Gökyüzü Durumu
+    subtab: 'compass', // 'compass' | 'camera' | 'cloud'
+    saveDrawerOpen: false,
     cameraActive: false,
     cameraStream: null,
     sensorActive: false,
@@ -95,8 +130,8 @@
     manualAz: 180,
     manualEl: 22,
     headingOffsetDeg: 0,
-    smoothBasis: null, // { f, r, u }
-    targetBasis: null, // { f, r, u }
+    smoothBasis: null,
+    targetBasis: null,
     lastOrientation: null,
     rafId: null,
     dragging: false,
@@ -105,17 +140,14 @@
     dragStartAz: 180,
     dragStartEl: 22,
     dragStartOffset: 0,
-    // 2D Pusula
     compassEnabled: false,
     compassHeading: 0,
-    // Canlı Bulut & Rüzgar
+    pendingFacadeCapture: false,
     weatherLoading: false,
     weatherError: null,
     weather: null,
-    // Günü Oynat Animasyonu
     playingDay: false,
     playDayTimer: null,
-    // Bulut Giriş / Çıkış Saniye Sayacı
     cloudPhase: 'idle',
     tStart: null,
     tHalf: null,
@@ -123,22 +155,32 @@
     estDurationSec: 0,
     lastSunOpenStart: null,
     tickTimer: null,
-    // Önbellek (günlük güneş yayı her karede tekrar hesaplanmasın)
     cachedKey: '',
     cachedSummary: null,
     cachedPathPts: [],
-    cachedHourPts: []
+    cachedHourPts: [],
+    cachedCurvePts: []
   };
 
   function saveSolarState() {
     try {
       localStorage.setItem(SOLAR_STORAGE_KEY, JSON.stringify({
+        theme: sState.theme,
         cityId: sState.cityId,
         locationName: sState.locationName,
         lat: sState.lat,
         lng: sState.lng,
         tz: sState.tz,
         windowFacing: sState.windowFacing,
+        subjectHeight: sState.subjectHeight,
+        obstacleEnabled: sState.obstacleEnabled,
+        obstacleMode: sState.obstacleMode,
+        obstacleHeight: sState.obstacleHeight,
+        obstacleDist: sState.obstacleDist,
+        obstacleAngle: sState.obstacleAngle,
+        obstacleAz: sState.obstacleAz,
+        obstacleHalfWidth: sState.obstacleHalfWidth,
+        savedLocations: sState.savedLocations,
         cloudHistory: sState.cloudHistory
       }));
     } catch (_) {
@@ -146,54 +188,73 @@
     }
   }
 
+  // ==================== TOAST, TEMA & RAPOR MODALI ====================
+  let toastTimer = null;
   function toast(msg) {
-    if (window.SetAppToast) window.SetAppToast(msg);
+    const el = document.getElementById('toast');
+    if (!el) return;
+    el.textContent = msg;
+    el.classList.add('show');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => el.classList.remove('show'), 2500);
   }
 
-  // ==================== 3D ENU VEKTÖR MATEMATİĞİ (GİMBAL LOCK YOK) ====================
+  function setTheme(themeName) {
+    const valid = ['studio', 'light', 'night'].includes(themeName) ? themeName : 'studio';
+    sState.theme = valid;
+    document.body.classList.add('theme-switching');
+    document.body.classList.toggle('theme-light', valid === 'light');
+    document.body.classList.toggle('night-red', valid === 'night');
+    void document.body.offsetWidth;
+    requestAnimationFrame(() => document.body.classList.remove('theme-switching'));
+
+    document.querySelectorAll('.theme-btn').forEach((btn) => {
+      btn.classList.toggle('active', btn.dataset.theme === valid);
+    });
+    const mobBtn = document.getElementById('mobileThemeBtn');
+    const labels = { studio: 'Stüdyo', light: 'Açık', night: 'Gece' };
+    if (mobBtn) mobBtn.textContent = labels[valid];
+
+    const metaTheme = document.querySelector('meta[name="theme-color"]');
+    if (metaTheme) {
+      metaTheme.setAttribute('content', valid === 'night' ? '#000000' : valid === 'light' ? '#f7f6f2' : '#0b0c0e');
+    }
+    saveSolarState();
+  }
+
+  function openReportModal(title, text) {
+    const titleEl = document.getElementById('reportModalTitle');
+    const bodyEl = document.getElementById('reportPreviewText');
+    const modal = document.getElementById('reportModal');
+    if (titleEl) titleEl.textContent = title;
+    if (bodyEl) bodyEl.textContent = text;
+    if (modal) modal.classList.add('open');
+  }
+
+  // ==================== 3D ENU VEKTÖR MATEMATİĞİ (AR) ====================
   function skyVec(azDeg, elDeg) {
     const az = azDeg * DEG;
     const el = elDeg * DEG;
     const ce = Math.cos(el);
     return { e: ce * Math.sin(az), n: ce * Math.cos(az), u: Math.sin(el) };
   }
-
-  function dot(a, b) {
-    return a.e * b.e + a.n * b.n + a.u * b.u;
-  }
-
+  function dot(a, b) { return a.e * b.e + a.n * b.n + a.u * b.u; }
   function cross(a, b) {
-    return {
-      e: a.n * b.u - a.u * b.n,
-      n: a.u * b.e - a.e * b.u,
-      u: a.e * b.n - a.n * b.e
-    };
+    return { e: a.n * b.u - a.u * b.n, n: a.u * b.e - a.e * b.u, u: a.e * b.n - a.n * b.e };
   }
-
   function normalize(v) {
     const len = Math.hypot(v.e, v.n, v.u) || 1;
     return { e: v.e / len, n: v.n / len, u: v.u / len };
   }
-
   function lerpVec(a, b, t) {
-    return {
-      e: a.e + (b.e - a.e) * t,
-      n: a.n + (b.n - a.n) * t,
-      u: a.u + (b.u - a.u) * t
-    };
+    return { e: a.e + (b.e - a.e) * t, n: a.n + (b.n - a.n) * t, u: a.u + (b.u - a.u) * t };
   }
-
   function rotateCW(v, deg) {
     const rad = deg * DEG;
     const c = Math.cos(rad);
     const s = Math.sin(rad);
-    return {
-      e: v.e * c + v.n * s,
-      n: -v.e * s + v.n * c,
-      u: v.u
-    };
+    return { e: v.e * c + v.n * s, n: -v.e * s + v.n * c, u: v.u };
   }
-
   function manualBasis(azDeg, elDeg) {
     const az = azDeg * DEG;
     const el = elDeg * DEG;
@@ -202,72 +263,44 @@
     const u = { e: -Math.sin(el) * Math.sin(az), n: -Math.sin(el) * Math.cos(az), u: Math.cos(el) };
     return { f, r, u };
   }
-
   function getScreenAngle() {
     if (window.screen && window.screen.orientation && typeof window.screen.orientation.angle === 'number') {
       return window.screen.orientation.angle;
     }
     return typeof window.orientation === 'number' ? window.orientation : 0;
   }
-
   function sensorBasis(alphaDeg, betaDeg, gammaDeg, webkitHeading, offsetDeg) {
     const a = (alphaDeg || 0) * DEG;
     const b = (betaDeg || 0) * DEG;
     const g = (gammaDeg || 0) * DEG;
-
     const ca = Math.cos(a), sa = Math.sin(a);
     const cb = Math.cos(b), sb = Math.sin(b);
     const cg = Math.cos(g), sg = Math.sin(g);
 
-    // W3C R = Rz(a) * Rx(b) * Ry(g) -> Earth ENU koordinatları
-    const xDev = {
-      e: ca * cg - sa * sb * sg,
-      n: sa * cg + ca * sb * sg,
-      u: -cb * sg
-    };
-    const yDev = {
-      e: -sa * cb,
-      n: ca * cb,
-      u: sb
-    };
-    // Arka kamera yönü = -Z_dev
-    let f = {
-      e: -ca * sg - sa * sb * cg,
-      n: -sa * sg + ca * sb * cg,
-      u: -cb * cg
-    };
+    const xDev = { e: ca * cg - sa * sb * sg, n: sa * cg + ca * sb * sg, u: -cb * sg };
+    const yDev = { e: -sa * cb, n: ca * cb, u: sb };
+    let f = { e: -ca * sg - sa * sb * cg, n: -sa * sg + ca * sb * cg, u: -cb * cg };
 
     const th = getScreenAngle() * DEG;
     const ct = Math.cos(th), st = Math.sin(th);
-    let r = {
-      e: ct * xDev.e - st * yDev.e,
-      n: ct * xDev.n - st * yDev.n,
-      u: ct * xDev.u - st * yDev.u
-    };
-    let u = {
-      e: st * xDev.e + ct * yDev.e,
-      n: st * xDev.n + ct * yDev.n,
-      u: st * xDev.u + ct * yDev.u
-    };
+    let r = { e: ct * xDev.e - st * yDev.e, n: ct * xDev.n - st * yDev.n, u: ct * xDev.u - st * yDev.u };
+    let u = { e: st * xDev.e + ct * yDev.e, n: st * xDev.n + ct * yDev.n, u: st * xDev.u + ct * yDev.u };
 
     let yawFix = offsetDeg || 0;
     if (typeof webkitHeading === 'number' && !Number.isNaN(webkitHeading) && Math.hypot(f.e, f.n) > 0.14) {
       const rawAz = Solar.normalizeDeg(Math.atan2(f.e, f.n) / DEG);
       yawFix = webkitHeading - rawAz + (offsetDeg || 0);
     }
-
     if (Math.abs(yawFix) > 0.01) {
       f = rotateCW(f, yawFix);
       r = rotateCW(r, yawFix);
       u = rotateCW(u, yawFix);
     }
-
     f = normalize(f);
     r = normalize(cross(f, u));
     u = normalize(cross(r, f));
     return { f, r, u };
   }
-
   function basisToAzEl(basis) {
     const az = Solar.normalizeDeg(Math.atan2(basis.f.e, basis.f.n) / DEG);
     const el = Math.asin(Math.max(-1, Math.min(1, basis.f.u))) / DEG;
@@ -282,15 +315,12 @@
     const summary = Solar.getDaySolarSummary(year, month, day, sState.lat, sState.lng, sState.tz);
 
     const pathPts = [];
-    for (let m = 240; m <= 1350; m += 10) {
+    const curvePts = [];
+    for (let m = 240; m <= 1320; m += 10) {
       const p = Solar.getSolarPosition(year, month, day, m, sState.lat, sState.lng, sState.tz);
+      curvePts.push({ minute: m, azimuth: p.azimuth, elevation: p.elevation });
       if (p.elevation >= -2) {
-        pathPts.push({
-          minute: m,
-          azimuth: p.azimuth,
-          elevation: p.elevation,
-          vec: skyVec(p.azimuth, p.elevation)
-        });
+        pathPts.push({ minute: m, azimuth: p.azimuth, elevation: p.elevation, vec: skyVec(p.azimuth, p.elevation) });
       }
     }
 
@@ -298,14 +328,7 @@
     for (let h = 5; h <= 21; h++) {
       const p = Solar.getSolarPosition(year, month, day, h * 60, sState.lat, sState.lng, sState.tz);
       if (p.elevation > 0.2) {
-        hourPts.push({
-          hour: h,
-          minute: h * 60,
-          label: `${String(h).padStart(2, '0')}:00`,
-          azimuth: p.azimuth,
-          elevation: p.elevation,
-          vec: skyVec(p.azimuth, p.elevation)
-        });
+        hourPts.push({ hour: h, minute: h * 60, label: `${String(h).padStart(2, '0')}:00`, azimuth: p.azimuth, elevation: p.elevation, vec: skyVec(p.azimuth, p.elevation) });
       }
     }
 
@@ -313,6 +336,18 @@
     live.cachedSummary = summary;
     live.cachedPathPts = pathPts;
     live.cachedHourPts = hourPts;
+    live.cachedCurvePts = curvePts;
+  }
+
+  function getCurrentObstruction() {
+    const { year, month, day } = parseIsoDate(sState.dateIso);
+    return Solar.getObstructionAnalysis(year, month, day, sState.lat, sState.lng, sState.tz, {
+      obstacleAngleDeg: sState.obstacleEnabled ? sState.obstacleAngle : 0,
+      obstacleMode: sState.obstacleMode,
+      obstacleAzDeg: sState.obstacleAz,
+      obstacleHalfWidthDeg: sState.obstacleHalfWidth,
+      selectedMinute: sState.minute
+    });
   }
 
   function aimManualAtSun(minuteOverride = null) {
@@ -321,7 +356,6 @@
     const pos = Solar.getSolarPosition(year, month, day, m, sState.lat, sState.lng, sState.tz);
     if (pos.elevation > -4) {
       live.manualAz = pos.azimuth;
-      // Ufuk çizgisi (DOĞU/GÜNEY/BATI) ve güneş yayı birlikte görünsün diye ideal bakış açısı
       live.manualEl = Math.max(8, Math.min(54, pos.elevation * 0.6));
     } else {
       ensureDayCache();
@@ -330,7 +364,7 @@
     }
   }
 
-  // ==================== CANLI AR KAMERA + SENSÖR YÖNETİMİ ====================
+  // ==================== SENSÖR & AR KAMERA ====================
   function onArOrientation(e) {
     if (e.type === 'deviceorientationabsolute' && e.alpha !== null) {
       live.hasAbsoluteOrientation = true;
@@ -342,20 +376,28 @@
     const beta = typeof e.beta === 'number' ? e.beta : null;
     const gamma = typeof e.gamma === 'number' ? e.gamma : null;
     const wk = typeof e.webkitCompassHeading === 'number' ? e.webkitCompassHeading : null;
-
     if (alpha === null && wk === null) return;
-    live.lastOrientation = { alpha, beta: beta ?? 90, gamma: gamma ?? 0, wk };
 
+    live.lastOrientation = { alpha, beta: beta ?? 90, gamma: gamma ?? 0, wk };
     if (live.sensorActive) {
       live.sensorReceived = true;
       live.targetBasis = sensorBasis(alpha, beta ?? 90, gamma ?? 0, wk, live.headingOffsetDeg);
     }
 
-    if (live.compassEnabled) {
-      const h = wk !== null ? wk : (alpha !== null ? (360 - alpha) % 360 : null);
-      if (h !== null && !Number.isNaN(h)) {
-        live.compassHeading = Math.round(h);
-        if (live.subtab === 'plan') renderCompassOnly();
+    const heading = wk !== null ? wk : (alpha !== null ? Solar.normalizeDeg(360 - alpha) : null);
+    if (heading !== null && !Number.isNaN(heading)) {
+      live.compassHeading = Math.round(heading);
+      if (live.pendingFacadeCapture) {
+        live.pendingFacadeCapture = false;
+        sState.windowFacing = live.compassHeading;
+        saveSolarState();
+        renderSolarTab();
+        toast(`Cephe açısı alındı: ${sState.windowFacing}° ${Solar.azimuthToCompass(sState.windowFacing, false)}`);
+        if (!live.compassEnabled && !live.sensorActive) detachOrientationIfUnused();
+        return;
+      }
+      if (live.compassEnabled && live.subtab === 'compass') {
+        renderCompassOnly();
       }
     }
   }
@@ -366,7 +408,7 @@
   }
 
   function detachOrientationIfUnused() {
-    if (!live.sensorActive && !live.compassEnabled) {
+    if (!live.sensorActive && !live.compassEnabled && !live.pendingFacadeCapture) {
       window.removeEventListener('deviceorientationabsolute', onArOrientation, true);
       window.removeEventListener('deviceorientation', onArOrientation, true);
     }
@@ -385,12 +427,7 @@
   }
 
   async function startLiveCamera() {
-    if (live.cameraActive) {
-      stopLiveCamera();
-      return;
-    }
-
-    // iOS pusula/jiroskop iznini kullanıcı tıklaması içinde iste
+    if (live.cameraActive) { stopLiveCamera(); return; }
     const sensorOk = await requestSensorPermissionIfNeeded();
     if (sensorOk) {
       live.sensorActive = true;
@@ -401,17 +438,13 @@
     const videoEl = document.getElementById('solarArVideo');
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
       updateArControlsUI();
-      toast('Bu cihazda arka kamera açılamadı — parmakla sürükleyerek kullanabilirsin');
+      toast('Arka kamera açılamadı — ekranı sürükleyerek kullanabilirsiniz');
       return;
     }
 
     try {
       const stream = await navigator.mediaDevices.getUserMedia({
-        video: {
-          facingMode: { ideal: 'environment' },
-          width: { ideal: 1280 },
-          height: { ideal: 720 }
-        },
+        video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 720 } },
         audio: false
       });
       live.cameraStream = stream;
@@ -420,15 +453,14 @@
         videoEl.srcObject = stream;
         videoEl.play().catch(() => {});
       }
-      const stage = document.getElementById('solarArStage');
-      if (stage) stage.classList.add('camera-live');
+      document.getElementById('solarArStage')?.classList.add('camera-live');
       updateArControlsUI();
       startArLoop();
-      toast('Canlı kamera açıldı — telefonu gökyüzüne doğrult');
+      toast('Canlı kamera aktif — telefonu gökyüzüne doğrultun');
     } catch (_) {
       live.cameraActive = false;
       updateArControlsUI();
-      toast('Kamera izni verilmedi — 360° gökyüzü önizlemesinde devam');
+      toast('Kamera izni verilmedi — 360° önizlemede devam');
     }
   }
 
@@ -445,8 +477,7 @@
     live.smoothBasis = null;
     live.targetBasis = null;
     detachOrientationIfUnused();
-    const stage = document.getElementById('solarArStage');
-    if (stage) stage.classList.remove('camera-live');
+    document.getElementById('solarArStage')?.classList.remove('camera-live');
     if (live.fullscreen) toggleArFullscreen(false);
     updateArControlsUI();
   }
@@ -467,14 +498,31 @@
       toast(`Pusula güneşe hizalandı (${live.headingOffsetDeg >= 0 ? '+' : ''}${Math.round(live.headingOffsetDeg)}°)`);
     } else {
       aimManualAtSun(refMin);
-      toast('Kamera şu anki güneş konumuna çevrildi');
+      toast('Görünüm güncel güneş konumuna çevrildi');
     }
+  }
+
+  function captureRoofFromArCrosshair() {
+    const basis = live.smoothBasis || manualBasis(live.manualAz, live.manualEl);
+    const look = basisToAzEl(basis);
+    const elev = Math.round(Math.max(1, Math.min(85, look.el)) * 10) / 10;
+    const az = Math.round(Solar.normalizeDeg(look.az));
+
+    sState.obstacleEnabled = true;
+    sState.obstacleMode = 'sector';
+    sState.obstacleAngle = elev;
+    sState.obstacleAz = az;
+    sState.obstacleHeight = Math.round(sState.obstacleDist * Math.tan(elev * DEG) * 10) / 10;
+    saveSolarState();
+
+    const obs = getCurrentObstruction();
+    renderSolarTab();
+    toast(`Çatı engeli kaydedildi (${elev}° @ ${az}° ${Solar.azimuthToCompass(az, false)}) — ${obs.summaryText}`);
   }
 
   function toggleArFullscreen(forceVal = null) {
     live.fullscreen = forceVal !== null ? forceVal : !live.fullscreen;
-    const stage = document.getElementById('solarArStage');
-    if (stage) stage.classList.toggle('ar-fullscreen', live.fullscreen);
+    document.getElementById('solarArStage')?.classList.toggle('ar-fullscreen', live.fullscreen);
     document.body.style.overflow = live.fullscreen ? 'hidden' : '';
     updateArControlsUI();
   }
@@ -482,53 +530,37 @@
   function updateArControlsUI() {
     const camBtn = document.getElementById('solarArCameraBtn');
     if (camBtn) {
-      camBtn.textContent = live.cameraActive ? 'Kamerayı Kapat' : '📷 Canlı Kamerayı Aç';
+      camBtn.textContent = live.cameraActive ? 'Kamerayı Kapat' : 'Kamerayı Aç';
       camBtn.classList.toggle('btn-danger-soft', live.cameraActive);
       camBtn.classList.toggle('btn-primary', !live.cameraActive);
     }
-
     const fsBtn = document.getElementById('solarArFullscreenBtn');
-    if (fsBtn) fsBtn.textContent = live.fullscreen ? 'Çık ✕' : 'Tam Ekran';
-
+    if (fsBtn) fsBtn.textContent = live.fullscreen ? 'Çık' : 'Tam Ekran';
     const modePill = document.getElementById('solarArModePill');
     if (modePill) {
-      if (live.cameraActive && live.sensorReceived) {
-        modePill.textContent = '● CANLI AR';
-        modePill.classList.add('live-on');
-      } else if (live.cameraActive) {
-        modePill.textContent = '● KAMERA';
-        modePill.classList.add('live-on');
-      } else {
-        modePill.textContent = 'ÖNİZLEME';
-        modePill.classList.remove('live-on');
-      }
+      modePill.textContent = live.cameraActive && live.sensorReceived ? 'AR AKTİF' : live.cameraActive ? 'KAMERA' : 'ÖNİZLEME';
+      modePill.classList.toggle('live-on', live.cameraActive);
     }
   }
 
-  // ==================== AR CANVAS ÇİZİM MOTORU (60 FPS) ====================
+  // ==================== AR CANVAS ÇİZİM MOTORU ====================
   function projectSky(vec, basis, cx, cy, focal) {
     const z = dot(vec, basis.f);
     if (z <= 0.05) return null;
     const x = dot(vec, basis.r);
     const y = dot(vec, basis.u);
-    return {
-      x: cx + (x / z) * focal,
-      y: cy - (y / z) * focal,
-      z
-    };
+    return { x: cx + (x / z) * focal, y: cy - (y / z) * focal, z };
   }
 
-  function drawPill(ctx, x, y, text, bg, fg, border = null, font = '600 11px ui-monospace, monospace') {
+  function drawPill(ctx, x, y, text, bg, fg, border = null, font = '600 10.5px ui-monospace, monospace') {
     ctx.save();
     ctx.font = font;
     const padX = 7;
-    const h = 20;
+    const h = 19;
     const w = ctx.measureText(text).width + padX * 2;
-    const rx = x - w / 2;
-    const ry = y - h / 2;
     ctx.fillStyle = bg;
     ctx.beginPath();
-    ctx.roundRect(rx, ry, w, h, 4);
+    ctx.roundRect(x - w / 2, y - h / 2, w, h, 3);
     ctx.fill();
     if (border) {
       ctx.strokeStyle = border;
@@ -548,14 +580,10 @@
     ctx.rotate(angleRad);
     ctx.beginPath();
     ctx.moveTo(size, 0);
-    ctx.lineTo(-size * 0.75, -size * 0.62);
-    ctx.lineTo(-size * 0.4, 0);
-    ctx.lineTo(-size * 0.75, size * 0.62);
+    ctx.lineTo(-size * 0.75, -size * 0.55);
+    ctx.lineTo(-size * 0.35, 0);
+    ctx.lineTo(-size * 0.75, size * 0.55);
     ctx.closePath();
-    ctx.fillStyle = 'rgba(0,0,0,0.7)';
-    ctx.lineWidth = 2;
-    ctx.strokeStyle = 'rgba(0,0,0,0.75)';
-    ctx.stroke();
     ctx.fillStyle = color;
     ctx.fill();
     ctx.restore();
@@ -585,7 +613,6 @@
     const cy = H / 2;
     const focal = (Math.min(W, H) / 2) / Math.tan((56 * DEG) / 2);
 
-    // Kamera yön basis vektörünü yumuşatarak al
     let basis;
     if (live.sensorActive && live.sensorReceived && live.targetBasis) {
       if (!live.smoothBasis) {
@@ -608,49 +635,26 @@
     const selPos = Solar.getSolarPosition(year, month, day, sState.minute, sState.lat, sState.lng, sState.tz);
     const aimEl = document.getElementById('solarArAimReadout');
     if (aimEl) {
-      const prefix = live.cameraActive && live.sensorReceived ? '● AR · ' : live.cameraActive ? '● KAM · ' : '';
-      aimEl.textContent = `${prefix}Bakış: ${Math.round(look.az)}° ${Solar.azimuthToCompass(look.az, false)} · Güneş: ${Math.round(selPos.elevation)}°`;
+      const prefix = live.cameraActive && live.sensorReceived ? 'AR · ' : live.cameraActive ? 'KAM · ' : '';
+      aimEl.textContent = `${prefix}Bakış ${Math.round(look.az)}° ${Solar.azimuthToCompass(look.az, false)} (${Math.round(look.el)}°) · Güneş ${Math.round(selPos.azimuth)}° / ${Math.round(selPos.elevation)}°`;
       aimEl.classList.toggle('live-on', live.cameraActive);
     }
 
     ctx.clearRect(0, 0, W, H);
 
-    // 1. Arka Plan (Kamera kapalıysa 3D gökyüzü/ufuk gradyanı + perspektif zemin ızgarası & silüet)
     if (!live.cameraActive) {
       const horizVec = projectSky(skyVec(look.az, 0), basis, cx, cy, focal);
       const horizY = horizVec ? horizVec.y : cy + Math.tan(look.el * DEG) * focal;
       const clampedStop = Math.max(0.05, Math.min(0.95, horizY / H));
       const skyGrad = ctx.createLinearGradient(0, 0, 0, H);
-      skyGrad.addColorStop(0, '#0a1220');
-      skyGrad.addColorStop(clampedStop, '#1c314e');
-      skyGrad.addColorStop(Math.min(0.99, clampedStop + 0.015), '#131820');
-      skyGrad.addColorStop(1, '#0b0e14');
+      skyGrad.addColorStop(0, '#090a0d');
+      skyGrad.addColorStop(clampedStop, '#171b24');
+      skyGrad.addColorStop(Math.min(0.99, clampedStop + 0.015), '#0f1014');
+      skyGrad.addColorStop(1, '#08090b');
       ctx.fillStyle = skyGrad;
       ctx.fillRect(0, 0, W, H);
 
-      // Hafif ufuk silüeti
-      ctx.beginPath();
-      let silStarted = false;
-      for (let azOff = -45; azOff <= 45; azOff += 3) {
-        const az = Solar.normalizeDeg(look.az + azOff);
-        const ridgeEl = Math.max(0, 1.4 + Math.sin(az * 0.14) * 1.1 + Math.cos(az * 0.31) * 0.6);
-        const pr = projectSky(skyVec(az, ridgeEl), basis, cx, cy, focal);
-        const pb = projectSky(skyVec(az, 0), basis, cx, cy, focal);
-        if (pr && pb) {
-          if (!silStarted) { ctx.moveTo(pr.x, pb.y + 4); silStarted = true; }
-          ctx.lineTo(pr.x, pr.y);
-        }
-      }
-      if (silStarted) {
-        ctx.lineTo(W + 40, H);
-        ctx.lineTo(-40, H);
-        ctx.closePath();
-        ctx.fillStyle = 'rgba(13, 18, 26, 0.72)';
-        ctx.fill();
-      }
-
-      // Zemin perspektif ızgarası (0° altı)
-      [-8, -18, -32].forEach((gEl) => {
+      [-10, -24].forEach((gEl) => {
         ctx.beginPath();
         let gDown = false;
         for (let az = 0; az <= 360; az += 8) {
@@ -658,31 +662,16 @@
           if (pt && pt.x > -100 && pt.x < W + 100 && pt.y > -40 && pt.y < H + 80) {
             if (!gDown) { ctx.moveTo(pt.x, pt.y); gDown = true; }
             else ctx.lineTo(pt.x, pt.y);
-          } else {
-            gDown = false;
-          }
+          } else gDown = false;
         }
-        ctx.strokeStyle = 'rgba(255, 255, 255, 0.05)';
+        ctx.strokeStyle = 'rgba(255,255,255,0.045)';
         ctx.lineWidth = 1;
         ctx.stroke();
       });
-
-      for (let az = 0; az < 360; az += 30) {
-        const pTop = projectSky(skyVec(az, 0), basis, cx, cy, focal);
-        const pBot = projectSky(skyVec(az, -32), basis, cx, cy, focal);
-        if (pTop && pBot) {
-          ctx.beginPath();
-          ctx.moveTo(pTop.x, pTop.y);
-          ctx.lineTo(pBot.x, pBot.y);
-          ctx.strokeStyle = 'rgba(255, 255, 255, 0.05)';
-          ctx.lineWidth = 1;
-          ctx.stroke();
-        }
-      }
     }
 
-    // 2. İnce Yükseklik Referans Yayları (+30°, +60°)
-    [30, 60].forEach((elevDeg) => {
+    // Yükseklik referans yayları
+    [15, 30, 60].forEach((elevDeg) => {
       ctx.beginPath();
       let penDown = false;
       for (let az = 0; az <= 360; az += 6) {
@@ -690,18 +679,43 @@
         if (pt && pt.x > -100 && pt.x < W + 100 && pt.y > -100 && pt.y < H + 100) {
           if (!penDown) { ctx.moveTo(pt.x, pt.y); penDown = true; }
           else ctx.lineTo(pt.x, pt.y);
-        } else {
-          penDown = false;
-        }
+        } else penDown = false;
       }
-      ctx.strokeStyle = 'rgba(255,255,255,0.14)';
+      ctx.strokeStyle = elevDeg === 15 ? 'rgba(255,255,255,0.07)' : 'rgba(255,255,255,0.13)';
       ctx.lineWidth = 1;
       ctx.setLineDash([4, 5]);
       ctx.stroke();
       ctx.setLineDash([]);
     });
 
-    // 3. Ufuk Çizgisi (0°) + 15° Çentikler + Yön Etiketleri (K, KD, D, GD, G, GB, B, KB)
+    // Bina / Engel Çatı Çizgisi
+    if (sState.obstacleEnabled && sState.obstacleAngle > 0.5) {
+      const obsEl = sState.obstacleAngle;
+      const azStart = sState.obstacleMode === 'all' ? 0 : sState.obstacleAz - sState.obstacleHalfWidth;
+      const azEnd = sState.obstacleMode === 'all' ? 360 : sState.obstacleAz + sState.obstacleHalfWidth;
+      ctx.beginPath();
+      let obsDown = false;
+      for (let a = azStart; a <= azEnd; a += 4) {
+        const pt = projectSky(skyVec(Solar.normalizeDeg(a), obsEl), basis, cx, cy, focal);
+        if (pt && pt.x > -100 && pt.x < W + 100 && pt.y > -100 && pt.y < H + 100) {
+          if (!obsDown) { ctx.moveTo(pt.x, pt.y); obsDown = true; }
+          else ctx.lineTo(pt.x, pt.y);
+        } else obsDown = false;
+      }
+      ctx.strokeStyle = 'rgba(220, 76, 70, 0.88)';
+      ctx.lineWidth = 2;
+      ctx.setLineDash([6, 4]);
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      const midObsAz = sState.obstacleMode === 'all' ? look.az : sState.obstacleAz;
+      const obsLblPt = projectSky(skyVec(midObsAz, obsEl), basis, cx, cy, focal);
+      if (obsLblPt && obsLblPt.x > 36 && obsLblPt.x < W - 36 && obsLblPt.y > 42 && obsLblPt.y < H - 56) {
+        drawPill(ctx, obsLblPt.x, obsLblPt.y - 12, `ENGEL ${obsEl}°`, 'rgba(110, 24, 24, 0.90)', '#fecaca', 'rgba(220, 76, 70, 0.7)', '700 9.5px ui-monospace, monospace');
+      }
+    }
+
+    // Ufuk Çizgisi + Yönler
     ctx.beginPath();
     let hDown = false;
     for (let az = 0; az <= 360; az += 4) {
@@ -709,281 +723,169 @@
       if (pt && pt.x > -120 && pt.x < W + 120 && pt.y > -120 && pt.y < H + 120) {
         if (!hDown) { ctx.moveTo(pt.x, pt.y); hDown = true; }
         else ctx.lineTo(pt.x, pt.y);
-      } else {
-        hDown = false;
-      }
+      } else hDown = false;
     }
-    ctx.strokeStyle = 'rgba(0,0,0,0.45)';
-    ctx.lineWidth = 3;
+    ctx.strokeStyle = 'rgba(0,0,0,0.5)';
+    ctx.lineWidth = 2.4;
     ctx.stroke();
-    ctx.strokeStyle = 'rgba(255,255,255,0.52)';
-    ctx.lineWidth = 1.25;
+    ctx.strokeStyle = 'rgba(255,255,255,0.42)';
+    ctx.lineWidth = 1;
     ctx.stroke();
 
     const cardinals = [
-      { az: 0, lbl: 'KUZEY', short: 'K', main: true },
-      { az: 45, lbl: 'KD', short: 'KD', main: false },
-      { az: 90, lbl: 'DOĞU', short: 'D', main: true },
-      { az: 135, lbl: 'GD', short: 'GD', main: false },
-      { az: 180, lbl: 'GÜNEY', short: 'G', main: true },
-      { az: 225, lbl: 'GB', short: 'GB', main: false },
-      { az: 270, lbl: 'BATI', short: 'B', main: true },
-      { az: 315, lbl: 'KB', short: 'KB', main: false }
+      { az: 0, lbl: 'K 0°', main: true }, { az: 45, lbl: 'KD', main: false },
+      { az: 90, lbl: 'D 90°', main: true }, { az: 135, lbl: 'GD', main: false },
+      { az: 180, lbl: 'G 180°', main: true }, { az: 225, lbl: 'GB', main: false },
+      { az: 270, lbl: 'B 270°', main: true }, { az: 315, lbl: 'KB', main: false }
     ];
     for (let az = 0; az < 360; az += 15) {
       const p0 = projectSky(skyVec(az, 0), basis, cx, cy, focal);
-      const p1 = projectSky(skyVec(az, az % 45 === 0 ? 2.4 : 1.2), basis, cx, cy, focal);
+      const p1 = projectSky(skyVec(az, az % 45 === 0 ? 2.4 : 1.1), basis, cx, cy, focal);
       if (p0 && p1 && p0.x > -20 && p0.x < W + 20 && p0.y > -20 && p0.y < H + 20) {
         ctx.beginPath();
         ctx.moveTo(p0.x, p0.y);
         ctx.lineTo(p1.x, p1.y);
-        ctx.strokeStyle = 'rgba(255,255,255,0.6)';
-        ctx.lineWidth = az % 45 === 0 ? 1.8 : 1;
+        ctx.strokeStyle = 'rgba(255,255,255,0.5)';
+        ctx.lineWidth = az % 45 === 0 ? 1.5 : 1;
         ctx.stroke();
       }
     }
     for (const c of cardinals) {
       const pt = projectSky(skyVec(c.az, -3.5), basis, cx, cy, focal);
       if (pt && pt.x > 16 && pt.x < W - 16 && pt.y > 40 && pt.y < H - 46) {
-        drawPill(
-          ctx,
-          pt.x,
-          pt.y,
-          c.main ? `${c.lbl} ${c.az}°` : `${c.short} ${c.az}°`,
-          'rgba(10, 14, 22, 0.72)',
-          c.az === 0 ? '#f87171' : c.main ? '#ffffff' : '#cbd5e1',
-          'rgba(255,255,255,0.18)',
-          c.main ? '700 10.5px ui-monospace, monospace' : '600 9.5px ui-monospace, monospace'
-        );
+        drawPill(ctx, pt.x, pt.y, c.lbl, 'rgba(11, 12, 14, 0.80)', c.az === 0 ? '#dc4c46' : c.main ? '#f2f1ed' : '#9a9992', 'rgba(255,255,255,0.14)', c.main ? '700 10px ui-monospace, monospace' : '600 9px ui-monospace, monospace');
       }
     }
 
-    // 4. GÜNLÜK GÜNEŞ YOLU YAYI + GİDİŞ YÖNÜ OKLARI
+    // Güneş Yolu Yayı
     ensureDayCache();
     const summary = live.cachedSummary;
-    const pathPts = live.cachedPathPts;
+    const projPath = live.cachedPathPts.map((pt) => ({ ...pt, scr: projectSky(pt.vec, basis, cx, cy, focal) }));
 
-    const projPath = pathPts.map((pt) => ({
-      ...pt,
-      scr: projectSky(pt.vec, basis, cx, cy, focal)
-    }));
-
-    // Kontrast dış hat + faz renkli güneş yolu (Mavi Saat: mavi, Altın Saat: kehribar, Gün Işığı: altın)
     ctx.beginPath();
     let started = false;
     for (const p of projPath) {
       if (p.scr && p.scr.x > -180 && p.scr.x < W + 180 && p.scr.y > -180 && p.scr.y < H + 180) {
         if (!started) { ctx.moveTo(p.scr.x, p.scr.y); started = true; }
         else ctx.lineTo(p.scr.x, p.scr.y);
-      } else {
-        started = false;
-      }
+      } else started = false;
     }
     ctx.strokeStyle = 'rgba(0, 0, 0, 0.72)';
-    ctx.lineWidth = 7;
+    ctx.lineWidth = 5.5;
     ctx.lineCap = 'round';
-    ctx.lineJoin = 'round';
     ctx.stroke();
 
     for (let i = 0; i < projPath.length - 1; i++) {
-      const p0 = projPath[i];
-      const p1 = projPath[i + 1];
+      const p0 = projPath[i], p1 = projPath[i + 1];
       if (!p0.scr || !p1.scr) continue;
-      if ((p0.scr.x < -180 && p1.scr.x < -180) || (p0.scr.x > W + 180 && p1.scr.x > W + 180)) continue;
       const avgEl = (p0.elevation + p1.elevation) / 2;
       ctx.beginPath();
       ctx.moveTo(p0.scr.x, p0.scr.y);
       ctx.lineTo(p1.scr.x, p1.scr.y);
-      ctx.strokeStyle = avgEl <= 0 ? '#38bdf8' : avgEl <= 6 ? '#fb923c' : '#f5b71a';
-      ctx.lineWidth = 3.2;
-      ctx.lineCap = 'round';
+      ctx.strokeStyle = avgEl <= 0 ? '#5d9ee6' : avgEl <= 6 ? '#df7b38' : '#e5a93c';
+      ctx.lineWidth = 2.6;
       ctx.stroke();
     }
 
-    // Seçili saatten sonraki +1 saatlik GİDİŞ YÖNÜ vurgusu
-    const nextArcPts = projPath.filter((p) => p.minute >= sState.minute && p.minute <= sState.minute + 70 && p.scr);
+    const nextArcPts = projPath.filter((p) => p.minute >= sState.minute && p.minute <= sState.minute + 65 && p.scr);
     if (nextArcPts.length >= 2) {
       ctx.beginPath();
       ctx.moveTo(nextArcPts[0].scr.x, nextArcPts[0].scr.y);
-      for (let i = 1; i < nextArcPts.length; i++) {
-        ctx.lineTo(nextArcPts[i].scr.x, nextArcPts[i].scr.y);
-      }
-      ctx.strokeStyle = '#ffffff';
-      ctx.lineWidth = 4;
+      for (let i = 1; i < nextArcPts.length; i++) ctx.lineTo(nextArcPts[i].scr.x, nextArcPts[i].scr.y);
+      ctx.strokeStyle = '#f2f1ed';
+      ctx.lineWidth = 3;
       ctx.stroke();
     }
 
-    // Yol boyunca GİDİŞ YÖNÜ OKLARI (Her 50 dakikada bir net altın ok)
-    for (let i = 1; i < projPath.length - 1; i++) {
-      if (i % 5 !== 2) continue;
-      const prev = projPath[i - 1].scr;
-      const cur = projPath[i].scr;
-      const next = projPath[i + 1].scr;
-      if (!prev || !cur || !next) continue;
-      if (cur.x < 14 || cur.x > W - 14 || cur.y < 44 || cur.y > H - 52) continue;
-      const dx = next.x - prev.x;
-      const dy = next.y - prev.y;
-      if (Math.hypot(dx, dy) < 2) continue;
-      drawArrowHead(ctx, cur.x, cur.y, Math.atan2(dy, dx), 7.5, '#fde047');
-    }
-
-    // 5. SAAT NOKTALARI VE SAAT ETİKETLERİ (Çarpışmasız: 2 saatte bir & aktif saatten >=45 dk uzak)
     for (const hm of live.cachedHourPts) {
       if (hm.hour % 2 !== 0) continue;
       if (Math.abs(hm.minute - sState.minute) < 45) continue;
       const pt = projectSky(hm.vec, basis, cx, cy, focal);
       if (!pt || pt.x < 24 || pt.x > W - 24 || pt.y < 42 || pt.y > H - 54) continue;
       ctx.beginPath();
-      ctx.arc(pt.x, pt.y, 3.8, 0, Math.PI * 2);
-      ctx.fillStyle = '#0f172a';
+      ctx.arc(pt.x, pt.y, 3, 0, Math.PI * 2);
+      ctx.fillStyle = '#0b0c0e';
       ctx.fill();
-      ctx.strokeStyle = '#f5b71a';
-      ctx.lineWidth = 1.8;
+      ctx.strokeStyle = '#e5a93c';
+      ctx.lineWidth = 1.5;
       ctx.stroke();
-
-      drawPill(
-        ctx,
-        pt.x,
-        pt.y - 16,
-        hm.label,
-        'rgba(10, 14, 22, 0.78)',
-        '#f8fafc',
-        'rgba(245, 183, 26, 0.45)',
-        '700 9.5px ui-monospace, monospace'
-      );
+      drawPill(ctx, pt.x, pt.y - 15, hm.label, 'rgba(11, 12, 14, 0.82)', '#e6e5e0', 'rgba(229, 169, 60, 0.35)', '600 9.5px ui-monospace, monospace');
     }
 
-    // 6. GÜNDOĞUMU & GÜNBATIMI UFUK İŞARETLERİ
     if (summary.sunriseAzimuth !== null) {
       const pr = projectSky(skyVec(summary.sunriseAzimuth, 1.5), basis, cx, cy, focal);
       if (pr && pr.x > 30 && pr.x < W - 30 && pr.y > 42 && pr.y < H - 54) {
-        drawPill(ctx, pr.x, pr.y - 14, `DOĞUŞ ${Solar.formatMinutes(summary.sunriseMin)}`, 'rgba(180, 83, 9, 0.92)', '#fffbeb', '#fbbf24', '700 10px ui-monospace, monospace');
+        drawPill(ctx, pr.x, pr.y - 14, `DOĞUŞ ${Solar.formatMinutes(summary.sunriseMin)}`, 'rgba(120, 68, 12, 0.90)', '#fef3c7', '#e5a93c', '700 9.5px ui-monospace, monospace');
       }
     }
     if (summary.sunsetAzimuth !== null) {
       const ps = projectSky(skyVec(summary.sunsetAzimuth, 1.5), basis, cx, cy, focal);
       if (ps && ps.x > 30 && ps.x < W - 30 && ps.y > 42 && ps.y < H - 54) {
-        drawPill(ctx, ps.x, ps.y - 14, `BATIŞ ${Solar.formatMinutes(summary.sunsetMin)}`, 'rgba(185, 28, 28, 0.92)', '#fef2f2', '#f87171', '700 10px ui-monospace, monospace');
+        drawPill(ctx, ps.x, ps.y - 14, `BATIŞ ${Solar.formatMinutes(summary.sunsetMin)}`, 'rgba(110, 26, 24, 0.90)', '#fee2e2', '#dc4c46', '700 9.5px ui-monospace, monospace');
       }
     }
 
-    // 7. AKTİF SEÇİLİ SAATTE GÜNEŞ + YÖN OKU + EKRAN DIŞI REHBERİ
-    const selVec = skyVec(selPos.azimuth, selPos.elevation);
-    const selScr = projectSky(selVec, basis, cx, cy, focal);
-
-    // Eğer bugünse ve kaydırıcı şu anki saatten >= 60 dk uzaksa, gerçek "ŞİMDİ" güneşini küçük göster
-    if (sState.dateIso === todayIso() && Math.abs(sState.minute - nowMinutes()) >= 60) {
-      const nowPos = Solar.getSolarPosition(year, month, day, nowMinutes(), sState.lat, sState.lng, sState.tz);
-      if (nowPos.elevation > -4) {
-        const ns = projectSky(skyVec(nowPos.azimuth, nowPos.elevation), basis, cx, cy, focal);
-        if (ns && ns.x > 16 && ns.x < W - 16 && ns.y > 42 && ns.y < H - 52) {
-          ctx.beginPath();
-          ctx.arc(ns.x, ns.y, 8, 0, Math.PI * 2);
-          ctx.strokeStyle = 'rgba(255,255,255,0.75)';
-          ctx.lineWidth = 1.6;
-          ctx.setLineDash([3, 3]);
-          ctx.stroke();
-          ctx.setLineDash([]);
-          drawPill(ctx, ns.x, ns.y + 16, 'ŞİMDİ', 'rgba(15,23,42,0.75)', '#cbd5e1', 'rgba(255,255,255,0.3)', '700 9px ui-monospace, monospace');
-        }
-      }
-    }
-
+    const selScr = projectSky(skyVec(selPos.azimuth, selPos.elevation), basis, cx, cy, focal);
     const sunInFrame = selScr && selScr.x >= 20 && selScr.x <= W - 20 && selScr.y >= 46 && selScr.y <= H - 58;
     if (sunInFrame) {
-      const sunCol = selPos.phaseKey === 'BLUE' ? '#60a5fa' : selPos.phaseKey === 'GOLDEN' ? '#fb923c' : '#f5b71a';
-
-      // Gidiş yönünü gösteren büyük net ok (seçili saatten +20 dk ilerisine)
+      const sunCol = selPos.phaseKey === 'BLUE' ? '#5d9ee6' : selPos.phaseKey === 'GOLDEN' ? '#df7b38' : '#e5a93c';
       const aheadPos = Solar.getSolarPosition(year, month, day, sState.minute + 20, sState.lat, sState.lng, sState.tz);
       const aheadScr = projectSky(skyVec(aheadPos.azimuth, aheadPos.elevation), basis, cx, cy, focal);
       if (aheadScr) {
-        const vx = aheadScr.x - selScr.x;
-        const vy = aheadScr.y - selScr.y;
-        const vLen = Math.hypot(vx, vy);
+        const vx = aheadScr.x - selScr.x, vy = aheadScr.y - selScr.y, vLen = Math.hypot(vx, vy);
         if (vLen > 4) {
-          const ux = vx / vLen;
-          const uy = vy / vLen;
-          const tipX = selScr.x + ux * 34;
-          const tipY = selScr.y + uy * 34;
+          const ux = vx / vLen, uy = vy / vLen;
+          const tipX = selScr.x + ux * 30, tipY = selScr.y + uy * 30;
           ctx.beginPath();
-          ctx.moveTo(selScr.x + ux * 15, selScr.y + uy * 15);
+          ctx.moveTo(selScr.x + ux * 13, selScr.y + uy * 13);
           ctx.lineTo(tipX, tipY);
-          ctx.strokeStyle = '#ffffff';
-          ctx.lineWidth = 2.6;
+          ctx.strokeStyle = '#f2f1ed';
+          ctx.lineWidth = 2;
           ctx.stroke();
-          drawArrowHead(ctx, tipX, tipY, Math.atan2(uy, ux), 8, '#ffffff');
+          drawArrowHead(ctx, tipX, tipY, Math.atan2(uy, ux), 7, '#f2f1ed');
         }
       }
-
-      // Güneş ışın halkası + disk
-      ctx.save();
+      ctx.beginPath();
+      ctx.arc(selScr.x, selScr.y, 14, 0, Math.PI * 2);
       ctx.strokeStyle = sunCol;
-      ctx.lineWidth = 1.6;
-      for (let k = 0; k < 8; k++) {
-        const ang = (k * Math.PI) / 4;
-        ctx.beginPath();
-        ctx.moveTo(selScr.x + Math.cos(ang) * 14, selScr.y + Math.sin(ang) * 14);
-        ctx.lineTo(selScr.x + Math.cos(ang) * 20, selScr.y + Math.sin(ang) * 20);
-        ctx.stroke();
-      }
-      ctx.restore();
-
+      ctx.lineWidth = 1.3;
+      ctx.stroke();
       ctx.beginPath();
-      ctx.arc(selScr.x, selScr.y, 17, 0, Math.PI * 2);
-      ctx.fillStyle = selPos.phaseKey === 'GOLDEN' ? 'rgba(251, 146, 60, 0.28)' : 'rgba(245, 183, 26, 0.28)';
-      ctx.fill();
-
-      ctx.beginPath();
-      ctx.arc(selScr.x, selScr.y, 10, 0, Math.PI * 2);
+      ctx.arc(selScr.x, selScr.y, 8, 0, Math.PI * 2);
       ctx.fillStyle = sunCol;
       ctx.fill();
-      ctx.strokeStyle = '#ffffff';
-      ctx.lineWidth = 2.4;
+      ctx.strokeStyle = '#f2f1ed';
+      ctx.lineWidth = 2;
       ctx.stroke();
-
-      drawPill(
-        ctx,
-        selScr.x,
-        selScr.y + 24,
-        `${Solar.formatMinutes(sState.minute)} · ${Math.round(selPos.azimuth)}° ${selPos.compass}`,
-        'rgba(10, 14, 22, 0.88)',
-        '#f5b71a',
-        '#f5b71a',
-        '700 10.5px ui-monospace, monospace'
-      );
+      drawPill(ctx, selScr.x, selScr.y + 22, `${Solar.formatMinutes(sState.minute)} · ${Math.round(selPos.azimuth)}° ${selPos.compass}`, 'rgba(11, 12, 14, 0.90)', '#e5a93c', '#e5a93c', '700 10px ui-monospace, monospace');
     } else {
-      // Güneş ekran dışındaysa kenarda net yön rehberi göster!
       const dAz = Math.round(shortestAngleDelta(look.az, selPos.azimuth));
       const dEl = Math.round(selPos.elevation - look.el);
-      let guideText;
-      let gx = cx;
-      let gy = cy;
+      let guideText, gx = cx, gy = cy;
       if (Math.abs(dAz) > 22) {
-        if (dAz > 0) {
-          guideText = `Güneş Sağda ${Math.abs(dAz)}° →`;
-          gx = W - 92;
-        } else {
-          guideText = `← Güneş Solda ${Math.abs(dAz)}°`;
-          gx = 92;
-        }
+        guideText = dAz > 0 ? `Güneş Sağda ${Math.abs(dAz)}° →` : `← Güneş Solda ${Math.abs(dAz)}°`;
+        gx = dAz > 0 ? W - 88 : 88;
         gy = Math.max(66, Math.min(H - 80, cy - dEl * 2.2));
       } else {
         guideText = dEl > 0 ? `↑ Güneş Yukarıda (+${dEl}°)` : `↓ Güneş Aşağıda (${dEl}°)`;
-        gx = cx;
         gy = dEl > 0 ? 64 : H - 82;
       }
-      drawPill(ctx, gx, gy, guideText, 'rgba(245, 183, 26, 0.94)', '#111827', '#ffffff', '700 11px ui-monospace, monospace');
+      drawPill(ctx, gx, gy, guideText, 'rgba(229, 169, 60, 0.94)', '#141005', '#f2f1ed', '700 10.5px ui-monospace, monospace');
     }
 
-    // 8. Orta Nişangah Artısı
-    ctx.strokeStyle = 'rgba(255,255,255,0.65)';
-    ctx.lineWidth = 1.25;
+    // Optik nişangah
+    ctx.strokeStyle = 'rgba(242, 241, 237, 0.72)';
+    ctx.lineWidth = 1.1;
     ctx.beginPath();
-    ctx.moveTo(cx - 10, cy); ctx.lineTo(cx - 4, cy);
-    ctx.moveTo(cx + 4, cy); ctx.lineTo(cx + 10, cy);
-    ctx.moveTo(cx, cy - 10); ctx.lineTo(cx, cy - 4);
-    ctx.moveTo(cx, cy + 4); ctx.lineTo(cx, cy + 10);
+    ctx.moveTo(cx - 14, cy); ctx.lineTo(cx - 5, cy);
+    ctx.moveTo(cx + 5, cy); ctx.lineTo(cx + 14, cy);
+    ctx.moveTo(cx, cy - 14); ctx.lineTo(cx, cy - 5);
+    ctx.moveTo(cx, cy + 5); ctx.lineTo(cx, cy + 14);
     ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(cx, cy, 1.8, 0, Math.PI * 2);
+    ctx.fillStyle = '#e5a93c';
+    ctx.fill();
 
     ctx.restore();
   }
@@ -991,11 +893,7 @@
   function startArLoop() {
     if (live.rafId) return;
     const tick = () => {
-      const solarTab = document.getElementById('tab-solar');
-      if (!solarTab || !solarTab.classList.contains('active') || live.subtab !== 'camera') {
-        live.rafId = null;
-        return;
-      }
+      if (live.subtab !== 'camera') { live.rafId = null; return; }
       drawArFrame();
       live.rafId = requestAnimationFrame(tick);
     };
@@ -1003,13 +901,10 @@
   }
 
   function stopArLoop() {
-    if (live.rafId) {
-      cancelAnimationFrame(live.rafId);
-      live.rafId = null;
-    }
+    if (live.rafId) { cancelAnimationFrame(live.rafId); live.rafId = null; }
   }
 
-  // ==================== 2D KUŞBAKIŞI GÜNEŞ PUSULASI SVG (SAAT & CEPHE SEKMESİ) ====================
+  // ==================== 360° OPTİK GÜNEŞ & GÖLGE PUSULASI ====================
   function polarToXY(cx, cy, r, degFromNorth) {
     const rad = (degFromNorth - 90) * DEG;
     return { x: cx + r * Math.cos(rad), y: cy + r * Math.sin(rad) };
@@ -1019,19 +914,21 @@
     return maxR * (1 - Math.max(0, Math.min(90, elev)) / 90);
   }
 
-  function buildCompassSVG(pos, summary, winInfo) {
-    const size = 260;
+  function buildCompassSVG(pos, summary, winInfo, obsInfo) {
+    const size = 360;
     const cx = size / 2;
     const cy = size / 2;
-    const maxR = 100;
+    const maxR = 136;
     const rot = live.compassEnabled ? -live.compassHeading : 0;
 
     let ticks = '';
-    for (let deg = 0; deg < 360; deg += 15) {
-      const major = deg % 45 === 0;
+    for (let deg = 0; deg < 360; deg += 5) {
+      const is45 = deg % 45 === 0;
+      const is15 = deg % 15 === 0;
+      const len = is45 ? 8 : is15 ? 4.5 : 2.2;
       const p1 = polarToXY(cx, cy, maxR, deg);
-      const p2 = polarToXY(cx, cy, maxR + (major ? 6 : 3), deg);
-      ticks += `<line x1="${p1.x.toFixed(1)}" y1="${p1.y.toFixed(1)}" x2="${p2.x.toFixed(1)}" y2="${p2.y.toFixed(1)}" stroke="var(--border-strong)" stroke-width="${major ? 1.5 : 1}"/>`;
+      const p2 = polarToXY(cx, cy, maxR + len, deg);
+      ticks += `<line x1="${p1.x.toFixed(1)}" y1="${p1.y.toFixed(1)}" x2="${p2.x.toFixed(1)}" y2="${p2.y.toFixed(1)}" stroke="${is45 ? 'var(--text-muted)' : 'var(--border-strong)'}" stroke-width="${is45 ? 1.5 : is15 ? 1 : 0.7}" opacity="${is15 ? 0.95 : 0.45}"/>`;
     }
 
     const dirs = [
@@ -1042,60 +939,306 @@
     ];
     let dirLabels = '';
     for (const item of dirs) {
-      const p = polarToXY(cx, cy, maxR + 18, item.d);
+      const p = polarToXY(cx, cy, maxR + 23, item.d);
       const fill = item.d === 0 ? 'var(--danger)' : item.main ? 'var(--text)' : 'var(--text-dim)';
-      dirLabels += `<text x="${p.x.toFixed(1)}" y="${(p.y + 4).toFixed(1)}" text-anchor="middle" fill="${fill}" font-size="${item.main ? 11.5 : 9}" font-weight="${item.main ? 800 : 600}" font-family="var(--font-mono)">${item.t}</text>`;
+      dirLabels += `<text x="${p.x.toFixed(1)}" y="${(p.y + 4).toFixed(1)}" text-anchor="middle" fill="${fill}" font-size="${item.main ? 12.5 : 9.5}" font-weight="${item.main ? 700 : 600}" font-family="var(--font-mono)">${item.t}</text>`;
     }
 
-    const wStart = polarToXY(cx, cy, maxR, winInfo.facingDeg - 65);
-    const wEnd = polarToXY(cx, cy, maxR, winInfo.facingDeg + 65);
+    // Cephe / Kamera FOV Konisi
+    const wStart = polarToXY(cx, cy, maxR, winInfo.facingDeg - 75);
+    const wEnd = polarToXY(cx, cy, maxR, winInfo.facingDeg + 75);
+    const wAxis = polarToXY(cx, cy, maxR, winInfo.facingDeg);
+    const wAxisLbl = polarToXY(cx, cy, maxR - 15, winInfo.facingDeg);
     const winWedge = `
       <path d="M ${cx} ${cy} L ${wStart.x.toFixed(1)} ${wStart.y.toFixed(1)} A ${maxR} ${maxR} 0 0 1 ${wEnd.x.toFixed(1)} ${wEnd.y.toFixed(1)} Z"
-        fill="${winInfo.hittingNow ? 'rgba(245, 183, 26, 0.14)' : 'rgba(56, 189, 248, 0.08)'}"
+        fill="${winInfo.hittingNow ? 'var(--accent-soft)' : 'var(--info-soft)'}"
         stroke="${winInfo.hittingNow ? 'var(--accent)' : 'var(--info)'}" stroke-opacity="0.45" stroke-width="1"/>
+      <line x1="${cx}" y1="${cy}" x2="${wAxis.x.toFixed(1)}" y2="${wAxis.y.toFixed(1)}"
+        stroke="var(--info)" stroke-width="1.4" stroke-dasharray="3 3" opacity="0.85"/>
+      <circle cx="${wAxis.x.toFixed(1)}" cy="${wAxis.y.toFixed(1)}" r="3.4" fill="var(--info)"/>
+      <text x="${wAxisLbl.x.toFixed(1)}" y="${(wAxisLbl.y + 3).toFixed(1)}" text-anchor="middle" fill="var(--info)" font-size="8.5" font-weight="700" font-family="var(--font-mono)">C ${winInfo.facingDeg}°</text>
     `;
 
+    // Bina / Engel Bölgesi
+    let obsOverlay = '';
+    if (obsInfo && obsInfo.active && obsInfo.angleDeg > 0.5) {
+      const innerR = elevToRadius(obsInfo.angleDeg, maxR);
+      if (obsInfo.mode === 'all' || obsInfo.halfWidth >= 179) {
+        obsOverlay = `
+          <path d="M ${cx} ${cy - maxR} A ${maxR} ${maxR} 0 1 1 ${cx - 0.1} ${cy - maxR} Z M ${cx} ${cy - innerR} A ${innerR} ${innerR} 0 1 0 ${cx - 0.1} ${cy - innerR} Z"
+            fill="var(--danger-soft)" fill-rule="evenodd" stroke="var(--danger)" stroke-opacity="0.65" stroke-width="1.1" stroke-dasharray="4 3"/>
+        `;
+      } else {
+        const a1 = obsInfo.centerAz - obsInfo.halfWidth;
+        const a2 = obsInfo.centerAz + obsInfo.halfWidth;
+        const largeArc = obsInfo.halfWidth * 2 > 180 ? 1 : 0;
+        const o1 = polarToXY(cx, cy, maxR, a1);
+        const o2 = polarToXY(cx, cy, maxR, a2);
+        const i2 = polarToXY(cx, cy, innerR, a2);
+        const i1 = polarToXY(cx, cy, innerR, a1);
+        obsOverlay = `
+          <path d="M ${o1.x.toFixed(1)} ${o1.y.toFixed(1)} A ${maxR} ${maxR} 0 ${largeArc} 1 ${o2.x.toFixed(1)} ${o2.y.toFixed(1)} L ${i2.x.toFixed(1)} ${i2.y.toFixed(1)} A ${innerR} ${innerR} 0 ${largeArc} 0 ${i1.x.toFixed(1)} ${i1.y.toFixed(1)} Z"
+            fill="var(--danger-soft)" stroke="var(--danger)" stroke-opacity="0.78" stroke-width="1.4"/>
+        `;
+      }
+    }
+
+    // Doğuş / Batış çizgileri
     let riseSetLines = '';
     if (summary.sunriseAzimuth !== null) {
       const pr = polarToXY(cx, cy, maxR, summary.sunriseAzimuth);
-      riseSetLines += `<line x1="${cx}" y1="${cy}" x2="${pr.x.toFixed(1)}" y2="${pr.y.toFixed(1)}" stroke="#f59e0b" stroke-width="1.3" stroke-dasharray="4 3" opacity="0.75"/>`;
+      riseSetLines += `<line x1="${cx}" y1="${cy}" x2="${pr.x.toFixed(1)}" y2="${pr.y.toFixed(1)}" stroke="var(--accent)" stroke-width="1.1" stroke-dasharray="4 3" opacity="0.62"/>`;
+      riseSetLines += `<circle cx="${pr.x.toFixed(1)}" cy="${pr.y.toFixed(1)}" r="3.2" fill="var(--accent)"/>`;
     }
     if (summary.sunsetAzimuth !== null) {
       const ps = polarToXY(cx, cy, maxR, summary.sunsetAzimuth);
-      riseSetLines += `<line x1="${cx}" y1="${cy}" x2="${ps.x.toFixed(1)}" y2="${ps.y.toFixed(1)}" stroke="#ef4444" stroke-width="1.3" stroke-dasharray="4 3" opacity="0.75"/>`;
+      riseSetLines += `<line x1="${cx}" y1="${cy}" x2="${ps.x.toFixed(1)}" y2="${ps.y.toFixed(1)}" stroke="var(--golden)" stroke-width="1.1" stroke-dasharray="4 3" opacity="0.65"/>`;
+      riseSetLines += `<circle cx="${ps.x.toFixed(1)}" cy="${ps.y.toFixed(1)}" r="3.2" fill="var(--golden)"/>`;
     }
 
+    // Günlük Güneş Yayı
     let arcPath = '';
     if (summary.arcPoints.length > 1) {
       const pts = summary.arcPoints.map((pt) => polarToXY(cx, cy, elevToRadius(pt.elevation, maxR), pt.azimuth));
-      arcPath = `<polyline fill="none" stroke="var(--accent)" stroke-width="2.5" stroke-linecap="round" points="${pts.map((p) => `${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(' ')}"/>`;
+      arcPath = `<polyline fill="none" stroke="var(--accent)" stroke-width="2.4" stroke-linecap="round" opacity="0.9" points="${pts.map((p) => `${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(' ')}"/>`;
     }
 
-    let sunMarker = '';
-    if (pos.elevation >= -6) {
-      const sp = polarToXY(cx, cy, elevToRadius(Math.max(0, pos.elevation), maxR), pos.azimuth);
-      const shadowR = Math.min(maxR * 0.7, pos.shadowRatio ? Math.min(maxR * 0.68, 24 * pos.shadowRatio) : 40);
-      const shPt = polarToXY(cx, cy, shadowR, pos.shadowAzimuth);
-      const sunColor = pos.phaseKey === 'BLUE' ? '#60a5fa' : pos.phaseKey === 'GOLDEN' ? '#fb923c' : '#f5b71a';
-      sunMarker = `
-        ${pos.elevation > 0 ? `<line x1="${cx}" y1="${cy}" x2="${shPt.x.toFixed(1)}" y2="${shPt.y.toFixed(1)}" stroke="var(--text-dim)" stroke-width="2.6" stroke-linecap="round" opacity="0.65"/>` : ''}
-        <line x1="${sp.x.toFixed(1)}" y1="${sp.y.toFixed(1)}" x2="${cx}" y2="${cy}" stroke="${sunColor}" stroke-width="2"/>
-        <circle cx="${sp.x.toFixed(1)}" cy="${sp.y.toFixed(1)}" r="5.5" fill="${sunColor}" stroke="var(--bg)" stroke-width="1.5"/>
+    // Tıklanabilir Saat Noktaları
+    let hourDots = '';
+    for (const hm of summary.hourMarks) {
+      const p = polarToXY(cx, cy, elevToRadius(hm.elevation, maxR), hm.azimuth);
+      const isNearSel = Math.abs(hm.minute - sState.minute) < 25;
+      const showLabel = hm.hour % 2 === 0 && !isNearSel;
+      const lblPt = polarToXY(cx, cy, Math.max(20, elevToRadius(hm.elevation, maxR) - 13), hm.azimuth);
+      hourDots += `
+        <g class="dial-hour-hit" data-dial-min="${hm.minute}" style="cursor:pointer;">
+          <circle cx="${p.x.toFixed(1)}" cy="${p.y.toFixed(1)}" r="10" fill="transparent"/>
+          <circle cx="${p.x.toFixed(1)}" cy="${p.y.toFixed(1)}" r="${isNearSel ? 2 : 3.2}" fill="var(--bg)" stroke="var(--accent)" stroke-width="1.5"/>
+          ${showLabel ? `<text x="${lblPt.x.toFixed(1)}" y="${(lblPt.y + 3).toFixed(1)}" text-anchor="middle" fill="var(--text-muted)" font-size="9" font-weight="600" font-family="var(--font-mono)">${hm.label}</text>` : ''}
+        </g>
       `;
     }
 
+    // Güneş Işını + Karşıt Gölge
+    let sunMarker = '';
+    if (pos.elevation >= -6) {
+      const sp = polarToXY(cx, cy, elevToRadius(Math.max(0, pos.elevation), maxR), pos.azimuth);
+      const isBlocked = obsInfo && obsInfo.blockedNow;
+      const shadowR = Math.min(maxR * 0.78, pos.shadowRatio ? Math.min(maxR * 0.76, 22 * pos.shadowRatio) : 44);
+      const shPt = polarToXY(cx, cy, shadowR, pos.shadowAzimuth);
+      const sunColor = isBlocked ? 'var(--danger)' : pos.phaseKey === 'BLUE' ? 'var(--info)' : pos.phaseKey === 'GOLDEN' ? 'var(--golden)' : 'var(--accent)';
+
+      sunMarker = `
+        ${pos.elevation > 0 ? `
+          <line x1="${cx}" y1="${cy}" x2="${shPt.x.toFixed(1)}" y2="${shPt.y.toFixed(1)}"
+            stroke="var(--text-dim)" stroke-width="3.2" stroke-linecap="round"
+            ${isBlocked ? 'stroke-dasharray="3 3" opacity="0.35"' : 'opacity="0.72"'}/>
+        ` : ''}
+        <line x1="${sp.x.toFixed(1)}" y1="${sp.y.toFixed(1)}" x2="${cx}" y2="${cy}"
+          stroke="${sunColor}" stroke-width="${isBlocked ? 1.5 : 2.2}" ${isBlocked ? 'stroke-dasharray="4 3"' : ''}/>
+        <circle cx="${sp.x.toFixed(1)}" cy="${sp.y.toFixed(1)}" r="10.5" fill="${sunColor}" opacity="0.20"/>
+        <circle cx="${sp.x.toFixed(1)}" cy="${sp.y.toFixed(1)}" r="5.8" fill="${sunColor}" stroke="var(--bg)" stroke-width="1.8"/>
+      `;
+    }
+
+    const r30 = (maxR * 2 / 3).toFixed(1);
+    const r60 = (maxR / 3).toFixed(1);
+
     return `
-      <svg class="sun-compass-svg" viewBox="0 0 ${size} ${size}" role="img" aria-label="2D güneş pusulası">
+      <svg class="sun-compass-svg" viewBox="0 0 ${size} ${size}" role="img" aria-label="360 derece güneş ve gölge pusulası">
         <g transform="rotate(${rot.toFixed(1)} ${cx} ${cy})">
-          <circle cx="${cx}" cy="${cy}" r="${maxR}" fill="var(--input-bg)" stroke="var(--border-strong)" stroke-width="1.5"/>
-          <circle cx="${cx}" cy="${cy}" r="${(maxR * 2 / 3).toFixed(1)}" fill="none" stroke="var(--border)" stroke-width="1" stroke-dasharray="2 3"/>
-          <circle cx="${cx}" cy="${cy}" r="${(maxR / 3).toFixed(1)}" fill="none" stroke="var(--border)" stroke-width="1" stroke-dasharray="2 3"/>
-          ${ticks}${winWedge}${riseSetLines}${arcPath}${sunMarker}
-          <circle cx="${cx}" cy="${cy}" r="3" fill="var(--text)"/>
+          <circle cx="${cx}" cy="${cy}" r="${maxR + 10}" fill="none" stroke="var(--border)" stroke-width="1" opacity="0.5"/>
+          <circle cx="${cx}" cy="${cy}" r="${maxR}" fill="var(--input-bg)" stroke="var(--border-strong)" stroke-width="1.3"/>
+          <circle cx="${cx}" cy="${cy}" r="${r30}" fill="none" stroke="var(--border)" stroke-width="1" stroke-dasharray="2 3"/>
+          <circle cx="${cx}" cy="${cy}" r="${r60}" fill="none" stroke="var(--border)" stroke-width="1" stroke-dasharray="2 3"/>
+          <line x1="${cx - maxR}" y1="${cy}" x2="${cx + maxR}" y2="${cy}" stroke="var(--hairline)" stroke-width="1"/>
+          <line x1="${cx}" y1="${cy - maxR}" x2="${cx}" y2="${cy + maxR}" stroke="var(--hairline)" stroke-width="1"/>
+          <text x="${cx + 5}" y="${(cy - Number(r30) + 10).toFixed(1)}" fill="var(--text-dim)" font-size="8" font-family="var(--font-mono)">30°</text>
+          <text x="${cx + 5}" y="${(cy - Number(r60) + 10).toFixed(1)}" fill="var(--text-dim)" font-size="8" font-family="var(--font-mono)">60°</text>
+          ${ticks}
+          ${winWedge}
+          ${obsOverlay}
+          ${riseSetLines}
+          ${arcPath}
+          ${hourDots}
+          ${sunMarker}
+          <circle cx="${cx}" cy="${cy}" r="3.6" fill="var(--text)" stroke="var(--bg)" stroke-width="1.4"/>
           ${dirLabels}
         </g>
         ${live.compassEnabled ? `<polygon points="${cx},4 ${cx - 5},13 ${cx + 5},13" fill="var(--accent)"/>` : ''}
       </svg>
+    `;
+  }
+
+  function bindDialClickEvents() {
+    document.querySelectorAll('[data-dial-min]').forEach((g) => {
+      g.addEventListener('click', () => {
+        stopPlayDay();
+        sState.minute = Number(g.dataset.dialMin);
+        if (!live.sensorActive) aimManualAtSun();
+        renderSolarTab();
+      });
+    });
+  }
+
+  // ==================== GÜNEŞ YÜKSEKLİK EĞRİSİ (ETKİLEŞİMLİ SVG) ====================
+  function renderElevationChart(pos, summary, obsInfo) {
+    const wrap = document.getElementById('solarElevationChart');
+    if (!wrap) return;
+
+    const W = 520;
+    const H = 118;
+    const padL = 26;
+    const padR = 8;
+    const padT = 12;
+    const padB = 14;
+    const plotW = W - padL - padR;
+    const plotH = H - padT - padB;
+
+    const minStart = 240; // 04:00
+    const minEnd = 1320;  // 22:00
+    const maxEl = Math.max(45, Math.ceil(((summary.noonElevation || 45) + 12) / 15) * 15);
+    const minEl = -8;
+
+    const xOf = (m) => padL + ((m - minStart) / (minEnd - minStart)) * plotW;
+    const yOf = (el) => padT + ((maxEl - Math.max(minEl, Math.min(maxEl, el))) / (maxEl - minEl)) * plotH;
+    const yZero = yOf(0);
+
+    // Yatay açı kılavuzları (0°, 30°, 60°)
+    const gridLevels = [0, 30, 60].filter((v) => v <= maxEl);
+    const gridSvg = gridLevels.map((deg) => {
+      const y = yOf(deg);
+      return `
+        <line x1="${padL}" y1="${y.toFixed(1)}" x2="${W - padR}" y2="${y.toFixed(1)}"
+          stroke="${deg === 0 ? 'var(--border-strong)' : 'var(--border)'}"
+          stroke-width="${deg === 0 ? 1.1 : 0.8}" ${deg === 0 ? '' : 'stroke-dasharray="3 3"'}/>
+        <text x="${padL - 4}" y="${(y + 3).toFixed(1)}" text-anchor="end" fill="var(--text-dim)" font-size="8.5" font-family="var(--font-mono)">${deg}°</text>
+      `;
+    }).join('');
+
+    // Altın saat bandı (0° - 6°)
+    const yGolden = yOf(6);
+    const goldenBandSvg = `<rect x="${padL}" y="${yGolden.toFixed(1)}" width="${plotW}" height="${(yZero - yGolden).toFixed(1)}" fill="var(--golden)" opacity="0.07"/>`;
+
+    // Gün ışığı eğrisi ve alan dolgusu (ufuk üstü parlak altın, ufuk altı hafif çizgi)
+    const curvePts = live.cachedCurvePts || [];
+    const dayPts = curvePts.filter((p) => p.elevation >= 0);
+    let areaPath = '';
+    let dayLinePts = '';
+    if (dayPts.length >= 2) {
+      const firstX = xOf(dayPts[0].minute).toFixed(1);
+      const lastX = xOf(dayPts[dayPts.length - 1].minute).toFixed(1);
+      const polyPts = dayPts.map((p) => `${xOf(p.minute).toFixed(1)},${yOf(p.elevation).toFixed(1)}`).join(' L ');
+      areaPath = `<path d="M ${firstX},${yZero.toFixed(1)} L ${polyPts} L ${lastX},${yZero.toFixed(1)} Z" fill="var(--accent)" opacity="0.14"/>`;
+      dayLinePts = dayPts.map((p) => `${xOf(p.minute).toFixed(1)},${yOf(p.elevation).toFixed(1)}`).join(' ');
+    }
+
+    const fullLinePts = curvePts.map((p) => `${xOf(p.minute).toFixed(1)},${yOf(p.elevation).toFixed(1)}`).join(' ');
+
+    // Engel yüksekliği çizgisi ve gölge blokları
+    let obsSvg = '';
+    if (obsInfo && obsInfo.active && obsInfo.angleDeg > 0.5) {
+      const yObs = yOf(obsInfo.angleDeg);
+      if (obsInfo.mode === 'all') {
+        obsSvg += `<line x1="${padL}" y1="${yObs.toFixed(1)}" x2="${W - padR}" y2="${yObs.toFixed(1)}" stroke="var(--danger)" stroke-width="1.3" stroke-dasharray="5 3" opacity="0.85"/>`;
+      }
+      for (const w of obsInfo.blockedWindows) {
+        const bx1 = xOf(w.startMin);
+        const bx2 = xOf(w.endMin);
+        obsSvg += `<rect x="${bx1.toFixed(1)}" y="${yObs.toFixed(1)}" width="${Math.max(2, bx2 - bx1).toFixed(1)}" height="${Math.max(1, yZero - yObs).toFixed(1)}" fill="var(--danger)" opacity="0.18"/>`;
+        obsSvg += `<line x1="${bx1.toFixed(1)}" y1="${yObs.toFixed(1)}" x2="${bx2.toFixed(1)}" y2="${yObs.toFixed(1)}" stroke="var(--danger)" stroke-width="1.8" stroke-dasharray="4 2"/>`;
+      }
+    }
+
+    // Seçili dakika imleci ve güneş noktası
+    const sx = xOf(sState.minute);
+    const sy = yOf(pos.elevation);
+    const dotCol = obsInfo.blockedNow ? 'var(--danger)' : pos.phaseKey === 'BLUE' ? 'var(--info)' : pos.phaseKey === 'GOLDEN' ? 'var(--golden)' : 'var(--accent)';
+
+    wrap.innerHTML = `
+      <svg class="elev-svg" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" role="img" aria-label="Günlük güneş yükseklik eğrisi">
+        ${goldenBandSvg}
+        ${gridSvg}
+        ${areaPath}
+        ${obsSvg}
+        <polyline fill="none" stroke="var(--text-dim)" stroke-width="1.2" opacity="0.4" points="${fullLinePts}"/>
+        ${dayLinePts ? `<polyline fill="none" stroke="var(--accent)" stroke-width="2.2" stroke-linecap="round" points="${dayLinePts}"/>` : ''}
+        <line x1="${sx.toFixed(1)}" y1="${padT}" x2="${sx.toFixed(1)}" y2="${H - padB}" stroke="var(--text)" stroke-width="1" stroke-dasharray="2 2" opacity="0.55"/>
+        <circle cx="${sx.toFixed(1)}" cy="${sy.toFixed(1)}" r="7.5" fill="${dotCol}" opacity="0.22"/>
+        <circle cx="${sx.toFixed(1)}" cy="${sy.toFixed(1)}" r="4.2" fill="${dotCol}" stroke="var(--bg)" stroke-width="1.5"/>
+      </svg>
+    `;
+
+    // Eğriye dokunarak/sürükleyerek doğrudan saat seçimi
+    const svgEl = wrap.querySelector('.elev-svg');
+    if (svgEl) {
+      const scrubFromPointer = (clientX) => {
+        const r = svgEl.getBoundingClientRect();
+        const rel = ((clientX - r.left) / r.width) * W;
+        const t = Math.max(0, Math.min(1, (rel - padL) / plotW));
+        const rawMin = minStart + t * (minEnd - minStart);
+        sState.minute = Math.round(rawMin / 5) * 5;
+        stopPlayDay();
+        if (!live.sensorActive) aimManualAtSun();
+        renderSolarTab();
+      };
+      let draggingChart = false;
+      svgEl.addEventListener('pointerdown', (e) => {
+        draggingChart = true;
+        scrubFromPointer(e.clientX);
+        try { svgEl.setPointerCapture(e.pointerId); } catch (_) {}
+      });
+      svgEl.addEventListener('pointermove', (e) => {
+        if (draggingChart) scrubFromPointer(e.clientX);
+      });
+      svgEl.addEventListener('pointerup', () => { draggingChart = false; });
+      svgEl.addEventListener('pointercancel', () => { draggingChart = false; });
+    }
+  }
+
+  // ==================== 24 SAATLİK GÜN IŞIĞI BANDI ====================
+  function renderDaylightBand(summary, obsInfo) {
+    const bandEl = document.getElementById('solarDaylightBand');
+    if (!bandEl) return;
+
+    const minStart = 240;
+    const minEnd = 1320;
+    const span = minEnd - minStart;
+    const pct = (m) => Math.max(0, Math.min(100, ((m - minStart) / span) * 100));
+
+    const segs = [];
+    const addSeg = (a, b, cls) => {
+      if (a === null || b === null || b <= a) return;
+      const left = pct(a);
+      const width = Math.max(0.4, pct(b) - left);
+      segs.push(`<span class="dayband-seg ${cls}" style="left:${left.toFixed(2)}%; width:${width.toFixed(2)}%;"></span>`);
+    };
+
+    addSeg(summary.blueStartAM, summary.sunriseMin, 'seg-blue');
+    addSeg(summary.sunriseMin, summary.goldenEndAM, 'seg-golden');
+    addSeg(summary.goldenEndAM, summary.goldenStartPM, 'seg-day');
+    addSeg(summary.goldenStartPM, summary.sunsetMin, 'seg-golden');
+    addSeg(summary.sunsetMin, summary.blueEndPM, 'seg-blue');
+
+    if (obsInfo && obsInfo.active && obsInfo.blockedWindows.length > 0) {
+      for (const w of obsInfo.blockedWindows) addSeg(w.startMin, w.endMin, 'seg-blocked');
+    }
+
+    const noonLeft = summary.noonMin ? pct(summary.noonMin) : 50;
+    const selLeft = pct(sState.minute);
+    const showNowNeedle = sState.dateIso === todayIso();
+    const nowLeft = showNowNeedle ? pct(nowMinutes()) : -10;
+
+    bandEl.innerHTML = `
+      <div class="dayband-track">
+        ${segs.join('')}
+        <span class="dayband-noon" style="left:${noonLeft.toFixed(2)}%;" title="Tepe ${Solar.formatMinutes(summary.noonMin)}"></span>
+        ${showNowNeedle ? `<span class="dayband-now" style="left:${nowLeft.toFixed(2)}%;" title="Şu an"></span>` : ''}
+        <span class="dayband-cursor" style="left:${selLeft.toFixed(2)}%;"></span>
+      </div>
+      <div class="dayband-ticks mono">
+        <span>04:00</span><span>08:00</span><span>12:00</span><span>16:00</span><span>20:00</span><span>22:00</span>
+      </div>
     `;
   }
 
@@ -1144,9 +1287,9 @@
         driftToCompass: Solar.azimuthToCompass(Solar.normalizeDeg(wind850Dir + 180), false),
         hourly: nextHours
       };
-      if (!silent) toast('Canlı bulut ve rüzgar güncellendi');
+      if (!silent) toast('Bulut ve rüzgar verisi güncellendi');
     } catch (_) {
-      live.weatherError = 'Canlı hava verisi alınamadı. Bulut kronometresi ve AR güneş yolu çevrimdışı çalışır.';
+      live.weatherError = 'Canlı hava verisi alınamadı. Pusula, engel hesabı ve bulut sayacı çevrimdışı çalışır.';
       if (!silent) toast('İnternet yok — çevrimdışı modda devam');
     } finally {
       live.weatherLoading = false;
@@ -1155,7 +1298,7 @@
     }
   }
 
-  // ==================== BULUT GİRİŞ / ÇIKIŞ SANİYE ZAMANLAYICISI ====================
+  // ==================== BULUT GİRİŞ / ÇIKIŞ ZAMANLAYICISI ====================
   function ensureTick() {
     if (live.tickTimer) return;
     live.tickTimer = setInterval(() => {
@@ -1225,7 +1368,7 @@
     live.cloudPhase = 'in_cloud_countdown';
     ensureTick();
     renderCloudTimerCard();
-    toast(`Tahmini çıkış: ~${Math.round(elapsedMs / 1000)} sn sonra`);
+    toast(`Tahmini çıkış: ~${Math.round(elapsedMs / 1000)} sn`);
   }
 
   function markExitedCloud() {
@@ -1235,7 +1378,7 @@
       sState.cloudHistory.unshift({ time: formatClock(now).slice(0, 5), cloudSec, sunOpenSec: null });
       if (sState.cloudHistory.length > 8) sState.cloudHistory.length = 8;
       saveSolarState();
-      toast(`Bulutta kalma süresi kaydedildi: ${formatSec(cloudSec)}`);
+      toast(`Bulut süresi kaydedildi: ${formatSec(cloudSec)}`);
     }
     live.cloudPhase = 'sun_open';
     live.lastSunOpenStart = now;
@@ -1276,46 +1419,44 @@
     let statusBadge = 'HAZIR';
     let statusCls = '';
     let bigMain = '00:00';
-    let mainSub = 'Güneş açıkken yaklaşmayı, kapanınca bulut süresini 2 dokunuşla ölç.';
+    let mainSub = 'Bulut yaklaşırken veya güneş kapandığında iki dokunuşla giriş/çıkış süresini ölçün.';
     let primaryActions = `
-      <button class="btn btn-primary btn-sm" id="ctApproachStart">1. Buluta Yaklaşmayı Ölç</button>
-      <button class="btn btn-soft btn-sm" id="ctEnterCloud">Güneş Buluta Girdi</button>
+      <button class="btn btn-primary btn-sm" id="ctApproachStart">Yaklaşmayı Ölç</button>
+      <button class="btn btn-soft btn-sm" id="ctEnterCloud">Buluta Girdi</button>
     `;
-
     let countdownBarHtml = '';
+
     if (live.cloudPhase === 'approach_measuring') {
-      statusBadge = 'YAKLAŞMA ÖLÇÜLÜYOR';
+      statusBadge = 'YAKLAŞMA';
       statusCls = 'tag-caution';
       bigMain = formatSec((now - live.tStart) / 1000);
-      mainSub = 'Bulutun ön ucu, güneşle arasındaki mesafenin TAM YARISINA gelince bas:';
+      mainSub = 'Bulut ön kenarı yarı mesafeye gelince dokunun:';
       primaryActions = `
-        <button class="btn btn-primary btn-sm" id="ctApproachHalf">2. Yarıya Geldi (Geri Say)</button>
-        <button class="btn btn-soft btn-sm" id="ctEnterCloud">Şimdi Buluta Girdi</button>
+        <button class="btn btn-primary btn-sm" id="ctApproachHalf">Yarıya Geldi</button>
+        <button class="btn btn-soft btn-sm" id="ctEnterCloud">Buluta Girdi</button>
         <button class="btn btn-danger-soft btn-sm" id="ctReset">İptal</button>
       `;
     } else if (live.cloudPhase === 'approach_countdown') {
       const remSec = (live.tTarget - now) / 1000;
       const totalMs = Math.max(1000, live.tTarget - live.tHalf);
       const progPct = Math.min(100, Math.max(0, ((now - live.tHalf) / totalMs) * 100));
-      countdownBarHtml = `<div class="bar-track" style="margin-top:8px;"><div class="bar-fill ${remSec <= 10 ? 'DANGER' : 'CAUTION'}" style="width:${progPct.toFixed(0)}%;"></div></div>`;
-      statusBadge = remSec <= 10 ? 'BULUTA GİRİYOR!' : 'BULUTA GERİ SAYIM';
+      countdownBarHtml = `<div class="bar-track"><div class="bar-fill ${remSec <= 10 ? 'DANGER' : 'CAUTION'}" style="width:${progPct.toFixed(0)}%;"></div></div>`;
+      statusBadge = remSec <= 10 ? 'GİRİYOR' : 'GİRİŞE GERİ SAYIM';
       statusCls = remSec <= 10 ? 'tag-danger' : 'tag-caution';
       bigMain = remSec > 0 ? `-${formatSec(remSec)}` : `+${formatSec(-remSec)}`;
-      mainSub = remSec > 0
-        ? `Tahmini buluta giriş saati: ${formatClock(live.tTarget)}`
-        : 'Tahmini giriş doldu — buluta girdiyse aşağıdan işaretle:';
+      mainSub = remSec > 0 ? `Tahmini giriş: ${formatClock(live.tTarget)}` : 'Süre doldu — girdiyse işaretleyin:';
       primaryActions = `
-        <button class="btn btn-primary btn-sm" id="ctEnterCloud">Güneş Buluta Girdi</button>
+        <button class="btn btn-primary btn-sm" id="ctEnterCloud">Buluta Girdi</button>
         <button class="btn btn-danger-soft btn-sm" id="ctReset">Sıfırla</button>
       `;
     } else if (live.cloudPhase === 'in_cloud_measuring') {
-      statusBadge = 'GÜNEŞ BULUTTA';
+      statusBadge = 'BULUTTA';
       statusCls = 'tag-danger';
       bigMain = formatSec((now - live.tStart) / 1000);
-      mainSub = 'Bulutun ortası güneşe gelince "Yarısında"ya bas → çıkış geri sayımı başlasın:';
+      mainSub = 'Bulut ortası güneşe gelince "Yarısında"ya dokunun:';
       primaryActions = `
-        <button class="btn btn-primary btn-sm" id="ctCloudHalf">Bulut Yarısında (Çıkış Tahmini)</button>
-        <button class="btn btn-safe btn-sm" id="ctExitCloud">Güneş Çıktı!</button>
+        <button class="btn btn-primary btn-sm" id="ctCloudHalf">Bulut Yarısında</button>
+        <button class="btn btn-safe btn-sm" id="ctExitCloud">Güneş Çıktı</button>
         <button class="btn btn-danger-soft btn-sm" id="ctReset">Sıfırla</button>
       `;
     } else if (live.cloudPhase === 'in_cloud_countdown') {
@@ -1323,15 +1464,15 @@
       const remSec = (live.tTarget - now) / 1000;
       const totalMs = Math.max(1000, live.tTarget - live.tStart);
       const progPct = Math.min(100, Math.max(0, ((now - live.tStart) / totalMs) * 100));
-      countdownBarHtml = `<div class="bar-track" style="margin-top:8px;"><div class="bar-fill ${remSec <= 12 ? 'SAFE' : 'CAUTION'}" style="width:${progPct.toFixed(0)}%;"></div></div>`;
-      statusBadge = remSec <= 12 ? 'GÜNEŞ ÇIKIYOR!' : 'ÇIKIŞA GERİ SAYIM';
+      countdownBarHtml = `<div class="bar-track"><div class="bar-fill ${remSec <= 12 ? 'SAFE' : 'CAUTION'}" style="width:${progPct.toFixed(0)}%;"></div></div>`;
+      statusBadge = remSec <= 12 ? 'ÇIKIYOR' : 'ÇIKIŞA GERİ SAYIM';
       statusCls = remSec <= 12 ? 'tag-safe' : 'tag-caution';
       bigMain = remSec > 0 ? `-${formatSec(remSec)}` : `+${formatSec(-remSec)}`;
       mainSub = remSec > 0
-        ? `Bulutta geçen: ${formatSec(elSec)} • Tahmini çıkış: ${formatClock(live.tTarget)}`
-        : `Bulutta geçen: ${formatSec(elSec)} — Güneş açtığında işaretle:`;
+        ? `Geçen: ${formatSec(elSec)} · Tahmini çıkış: ${formatClock(live.tTarget)}`
+        : `Geçen: ${formatSec(elSec)} — Güneş açtığında işaretleyin:`;
       primaryActions = `
-        <button class="btn btn-safe btn-sm" id="ctExitCloud">Güneş Buluttan Çıktı!</button>
+        <button class="btn btn-safe btn-sm" id="ctExitCloud">Güneş Çıktı</button>
         <button class="btn btn-danger-soft btn-sm" id="ctReset">Sıfırla</button>
       `;
     } else if (live.cloudPhase === 'sun_open') {
@@ -1339,11 +1480,11 @@
       statusCls = 'tag-safe';
       bigMain = formatSec((now - live.tStart) / 1000);
       mainSub = avgOpen
-        ? `Açık güneş devam ediyor (Ort: ${formatSec(avgOpen)} açık / ${formatSec(avgCloud || 0)} bulut).`
-        : 'Açık güneş süresi ölçülüyor. Yeni bulut yaklaşıyorsa başlat:';
+        ? `Açık sürüyor (Ort. açık ${formatSec(avgOpen)} / bulut ${formatSec(avgCloud || 0)}).`
+        : 'Açık güneş süresi ölçülüyor.';
       primaryActions = `
-        <button class="btn btn-primary btn-sm" id="ctApproachStart">Yeni Buluta Yaklaşmayı Ölç</button>
-        <button class="btn btn-soft btn-sm" id="ctEnterCloud">Tekrar Buluta Girdi</button>
+        <button class="btn btn-primary btn-sm" id="ctApproachStart">Yeni Yaklaşma</button>
+        <button class="btn btn-soft btn-sm" id="ctEnterCloud">Buluta Girdi</button>
         <button class="btn btn-danger-soft btn-sm" id="ctReset">Durdur</button>
       `;
     }
@@ -1352,35 +1493,35 @@
     const estMed = estimateByCloudSize(900);
     const estLarge = estimateByCloudSize(2200);
     const windNote = live.weather
-      ? `Canlı 850hPa rüzgar (${live.weather.windSpeedKmh} km/s) bazlı hızlı çıkış tahmini:`
+      ? `850hPa rüzgar (${live.weather.windSpeedKmh} km/s) bazlı hızlı boyut tahmini:`
       : 'Rüzgar verisi olmadan hızlı boyut tahmini (~22 km/s):';
 
     const histHtml = sState.cloudHistory.length > 0 ? `
       <div class="cloud-hist-bar mono">
-        <span><strong>Set Ritmi (${sState.cloudHistory.length}):</strong> Ort. Bulut <strong>${formatSec(avgCloud)}</strong>${avgOpen ? ` • Açık <strong>${formatSec(avgOpen)}</strong>` : ''}</span>
-        <button class="len-chip" id="ctClearHist">Temizle</button>
+        <span><strong>Set Ritmi (${sState.cloudHistory.length}):</strong> Ort. Bulut <strong>${formatSec(avgCloud)}</strong>${avgOpen ? ` · Açık <strong>${formatSec(avgOpen)}</strong>` : ''}</span>
+        <button class="micro-btn" id="ctClearHist">Temizle</button>
       </div>
     ` : '';
 
     box.innerHTML = `
       <div class="cloud-timer-display">
-        <div style="width:100%; display:flex; align-items:center; gap:14px; flex-wrap:wrap;">
+        <div style="display:flex; align-items:center; gap:14px; flex-wrap:wrap;">
           <div>
-            <span class="tag ${statusCls} mono" style="font-size:11px; letter-spacing:0.05em;">${statusBadge}</span>
+            <span class="tag ${statusCls} mono">${statusBadge}</span>
             <div class="cloud-big-clock mono">${bigMain}</div>
           </div>
           <div style="flex:1; min-width:170px; font-size:12px; color:var(--text-muted);">${esc(mainSub)}</div>
         </div>
-        ${countdownBarHtml ? `<div style="width:100%;">${countdownBarHtml}</div>` : ''}
+        ${countdownBarHtml}
       </div>
-      <div style="display:flex; gap:7px; flex-wrap:wrap; margin-top:10px;">${primaryActions}</div>
+      <div class="cloud-actions-row">${primaryActions}</div>
       <div class="cloud-quick-sizes">
         <div style="font-size:11px; color:var(--text-dim); margin-bottom:6px;">${esc(windNote)}</div>
         <div style="display:flex; gap:6px; flex-wrap:wrap;">
-          <button class="len-chip mono" data-cloud-est="${estSmall}">Küçük (~${formatSec(estSmall)})</button>
-          <button class="len-chip mono" data-cloud-est="${estMed}">Orta (~${formatSec(estMed)})</button>
-          <button class="len-chip mono" data-cloud-est="${estLarge}">Büyük (~${formatSec(estLarge)})</button>
-          ${avgCloud ? `<button class="len-chip mono" data-cloud-est="${avgCloud}">Son Ort. (~${formatSec(avgCloud)})</button>` : ''}
+          <button class="micro-btn mono" data-cloud-est="${estSmall}">Küçük (~${formatSec(estSmall)})</button>
+          <button class="micro-btn mono" data-cloud-est="${estMed}">Orta (~${formatSec(estMed)})</button>
+          <button class="micro-btn mono" data-cloud-est="${estLarge}">Büyük (~${formatSec(estLarge)})</button>
+          ${avgCloud ? `<button class="micro-btn mono" data-cloud-est="${avgCloud}">Son Ort. (~${formatSec(avgCloud)})</button>` : ''}
         </div>
       </div>
       ${histHtml}
@@ -1414,67 +1555,57 @@
     let toneCls = '';
 
     if (live.cloudPhase === 'idle') {
-      statusHtml = `
-        <div class="scc-status">
-          <span class="tag mono">☁️ Bulut:</span>
-        </div>
-      `;
+      statusHtml = `<div class="scc-status"><span class="tag mono">BULUT SAYACI</span></div>`;
       actionsHtml = `
-        <button type="button" class="len-chip mono" data-cam-cloud="approach">Yaklaşıyor</button>
-        <button type="button" class="len-chip mono" data-cam-est="${estSmall}">Küçük</button>
-        <button type="button" class="len-chip mono" data-cam-est="${estMed}">Orta</button>
-        <button type="button" class="len-chip mono" data-cam-est="${estLarge}">Büyük</button>
+        <button type="button" class="micro-btn mono" data-cam-cloud="approach">Yaklaşıyor</button>
+        <button type="button" class="micro-btn mono" data-cam-est="${estSmall}">Küçük</button>
+        <button type="button" class="micro-btn mono" data-cam-est="${estMed}">Orta</button>
+        <button type="button" class="micro-btn mono" data-cam-est="${estLarge}">Büyük</button>
       `;
     } else if (live.cloudPhase === 'approach_measuring') {
       toneCls = 'is-caution';
-      const el = formatSec((now - live.tStart) / 1000);
-      statusHtml = `<div class="scc-status"><span class="tag tag-caution mono">☀️ YAKLAŞIYOR</span><strong class="mono scc-clock">${el}</strong></div>`;
+      statusHtml = `<div class="scc-status"><span class="tag tag-caution mono">YAKLAŞIYOR</span><strong class="mono scc-clock">${formatSec((now - live.tStart) / 1000)}</strong></div>`;
       actionsHtml = `
         <button type="button" class="btn btn-primary btn-xs" data-cam-cloud="appHalf">Yarı Yolda</button>
-        <button type="button" class="btn btn-soft btn-xs" data-cam-cloud="enter">Buluta Girdi</button>
-        <button type="button" class="btn btn-danger-soft btn-xs" data-cam-cloud="reset" aria-label="Sıfırla">✕</button>
+        <button type="button" class="btn btn-soft btn-xs" data-cam-cloud="enter">Girdi</button>
+        <button type="button" class="btn btn-danger-soft btn-xs" data-cam-cloud="reset" aria-label="Sıfırla">×</button>
       `;
     } else if (live.cloudPhase === 'approach_countdown') {
       const remSec = (live.tTarget - now) / 1000;
       toneCls = remSec <= 10 ? 'is-danger' : 'is-caution';
-      const tTxt = remSec > 0 ? `-${formatSec(remSec)}` : `+${formatSec(-remSec)}`;
-      statusHtml = `<div class="scc-status"><span class="tag ${remSec <= 10 ? 'tag-danger' : 'tag-caution'} mono">☀️ GİRİŞE</span><strong class="mono scc-clock">${tTxt}</strong></div>`;
+      statusHtml = `<div class="scc-status"><span class="tag ${remSec <= 10 ? 'tag-danger' : 'tag-caution'} mono">GİRİŞE</span><strong class="mono scc-clock">${remSec > 0 ? `-${formatSec(remSec)}` : `+${formatSec(-remSec)}`}</strong></div>`;
       actionsHtml = `
-        <button type="button" class="btn btn-primary btn-xs" data-cam-cloud="enter">Buluta Girdi</button>
-        <button type="button" class="btn btn-danger-soft btn-xs" data-cam-cloud="reset" aria-label="Sıfırla">✕</button>
+        <button type="button" class="btn btn-primary btn-xs" data-cam-cloud="enter">Girdi</button>
+        <button type="button" class="btn btn-danger-soft btn-xs" data-cam-cloud="reset" aria-label="Sıfırla">×</button>
       `;
     } else if (live.cloudPhase === 'in_cloud_measuring') {
       toneCls = 'is-danger';
-      const el = formatSec((now - live.tStart) / 1000);
-      statusHtml = `<div class="scc-status"><span class="tag tag-danger mono">☁️ BULUTTA</span><strong class="mono scc-clock">${el}</strong></div>`;
+      statusHtml = `<div class="scc-status"><span class="tag tag-danger mono">BULUTTA</span><strong class="mono scc-clock">${formatSec((now - live.tStart) / 1000)}</strong></div>`;
       actionsHtml = `
         <button type="button" class="btn btn-primary btn-xs" data-cam-cloud="cloudHalf">Yarısında</button>
-        <button type="button" class="btn btn-safe btn-xs" data-cam-cloud="exit">Güneş Çıktı</button>
-        <button type="button" class="btn btn-danger-soft btn-xs" data-cam-cloud="reset" aria-label="Sıfırla">✕</button>
+        <button type="button" class="btn btn-safe btn-xs" data-cam-cloud="exit">Çıktı</button>
+        <button type="button" class="btn btn-danger-soft btn-xs" data-cam-cloud="reset" aria-label="Sıfırla">×</button>
       `;
     } else if (live.cloudPhase === 'in_cloud_countdown') {
       const remSec = (live.tTarget - now) / 1000;
       toneCls = remSec <= 12 ? 'is-safe' : 'is-caution';
-      const tTxt = remSec > 0 ? `-${formatSec(remSec)}` : `+${formatSec(-remSec)}`;
-      statusHtml = `<div class="scc-status"><span class="tag ${remSec <= 12 ? 'tag-safe' : 'tag-caution'} mono">☁️ ÇIKIŞA</span><strong class="mono scc-clock">${tTxt}</strong></div>`;
+      statusHtml = `<div class="scc-status"><span class="tag ${remSec <= 12 ? 'tag-safe' : 'tag-caution'} mono">ÇIKIŞA</span><strong class="mono scc-clock">${remSec > 0 ? `-${formatSec(remSec)}` : `+${formatSec(-remSec)}`}</strong></div>`;
       actionsHtml = `
-        <button type="button" class="btn btn-safe btn-xs" data-cam-cloud="exit">Güneş Çıktı</button>
-        <button type="button" class="btn btn-danger-soft btn-xs" data-cam-cloud="reset" aria-label="Sıfırla">✕</button>
+        <button type="button" class="btn btn-safe btn-xs" data-cam-cloud="exit">Çıktı</button>
+        <button type="button" class="btn btn-danger-soft btn-xs" data-cam-cloud="reset" aria-label="Sıfırla">×</button>
       `;
     } else if (live.cloudPhase === 'sun_open') {
       toneCls = 'is-safe';
-      const el = formatSec((now - live.tStart) / 1000);
-      statusHtml = `<div class="scc-status"><span class="tag tag-safe mono">☀️ GÜNEŞ AÇIK</span><strong class="mono scc-clock">${el}</strong></div>`;
+      statusHtml = `<div class="scc-status"><span class="tag tag-safe mono">AÇIK</span><strong class="mono scc-clock">${formatSec((now - live.tStart) / 1000)}</strong></div>`;
       actionsHtml = `
         <button type="button" class="btn btn-primary btn-xs" data-cam-cloud="approach">Yaklaşıyor</button>
-        <button type="button" class="btn btn-soft btn-xs" data-cam-cloud="enter">Buluta Girdi</button>
-        <button type="button" class="btn btn-danger-soft btn-xs" data-cam-cloud="reset" aria-label="Durdur">✕</button>
+        <button type="button" class="btn btn-soft btn-xs" data-cam-cloud="enter">Girdi</button>
+        <button type="button" class="btn btn-danger-soft btn-xs" data-cam-cloud="reset" aria-label="Durdur">×</button>
       `;
     }
 
-    camBar.className = `solar-cam-cloud-bar ${toneCls}`;
+    camBar.className = `cam-cloud-bar ${toneCls}`;
     camBar.innerHTML = `${statusHtml}<div class="scc-actions">${actionsHtml}</div>`;
-
     camBar.querySelectorAll('[data-cam-cloud]').forEach((b) => {
       b.addEventListener('click', () => {
         const act = b.dataset.camCloud;
@@ -1500,19 +1631,18 @@
     if (!el) return;
 
     if (live.weatherLoading) {
-      el.innerHTML = `<div class="empty-box" style="padding:16px;">Canlı bulut ve rüzgar verisi alınıyor...</div>`;
+      el.innerHTML = `<div class="empty-box">Canlı bulut ve rüzgar verisi alınıyor...</div>`;
       return;
     }
 
     if (!live.weather) {
       el.innerHTML = `
-        <div style="font-size:12.5px; color:var(--text-muted); margin-bottom:10px;">
-          ${esc(live.weatherError || 'Alçak/orta/yüksek bulut yoğunluğu, bulut sürüklenme yönü ve 6 saatlik kesinti tahmini için canlı veriyi çekin.')}
+        <div style="font-size:12.5px; color:var(--text-muted); margin-bottom:12px;">
+          ${esc(live.weatherError || 'Alçak/orta/yüksek bulut yoğunluğu, 850hPa rüzgar yönü ve 6 saatlik kesinti tahmini için canlı veriyi çekin.')}
         </div>
         <button id="fetchWeatherBtnInline" class="btn btn-soft btn-sm">Canlı Bulut &amp; Rüzgarı Getir</button>
       `;
-      const btn = document.getElementById('fetchWeatherBtnInline');
-      if (btn) btn.addEventListener('click', () => fetchLiveCloudData(false));
+      document.getElementById('fetchWeatherBtnInline')?.addEventListener('click', () => fetchLiveCloudData(false));
       return;
     }
 
@@ -1521,26 +1651,26 @@
     let riskCls = 'tag-safe';
     let riskAdvice = 'Kesintisiz direkt güneş.';
     if (w.cloudLow >= 75 || w.cloudTotal >= 85) {
-      riskLabel = 'KAPALI / YUMUŞAK IŞIK';
+      riskLabel = 'KAPALI / YUMUŞAK';
       riskCls = 'tag-safe';
-      riskAdvice = 'Güneş yoğun bulut arkasında sabit kalır; doğal dev softbox etkisi.';
+      riskAdvice = 'Güneş yoğun bulut arkasında sabit kalır; doğal softbox etkisi.';
     } else if (w.cloudLow >= 25 || (w.cloudTotal >= 30 && w.cloudTotal < 85)) {
-      riskLabel = 'PARÇALI — SIK KESİNTİ RİSKİ!';
+      riskLabel = 'PARÇALI — KESİNTİ RİSKİ';
       riskCls = 'tag-danger';
-      riskAdvice = `Alçak bulutlar %${w.cloudLow} ve ${w.windSpeedKmh} km/s hızla ${w.driftToCompass} yönüne akıyor.`;
+      riskAdvice = `Alçak bulut %${w.cloudLow}, ${w.windSpeedKmh} km/s hızla ${w.driftToCompass} yönüne akıyor.`;
     }
 
     el.innerHTML = `
       <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap; margin-bottom:8px;">
         <span class="tag ${riskCls} mono">${riskLabel}</span>
-        <span class="mono" style="font-size:11px; color:var(--text-dim);">Güncellendi: ${w.fetchedAt}</span>
+        <span class="mono" style="font-size:11px; color:var(--text-dim);">Güncellendi ${w.fetchedAt}</span>
       </div>
       <div style="font-size:12px; color:var(--text-muted); margin-bottom:10px;">${esc(riskAdvice)}</div>
       <div class="cloud-layers-grid mono">
-        <div class="cloud-layer-box"><span class="strip-k">Alçak (Kesen)</span><strong style="color:${w.cloudLow >= 25 ? 'var(--caution)' : 'var(--text)'};">%${w.cloudLow}</strong></div>
-        <div class="cloud-layer-box"><span class="strip-k">Orta Bulut</span><strong>%${w.cloudMid}</strong></div>
-        <div class="cloud-layer-box"><span class="strip-k">Yüksek (İnce)</span><strong>%${w.cloudHigh}</strong></div>
-        <div class="cloud-layer-box"><span class="strip-k">Bulut Rüzgarı</span><strong style="color:var(--info);">${w.windSpeedKmh} km/s → ${w.driftToCompass}</strong></div>
+        <div class="cloud-layer-box"><span class="metric-label">Alçak (Kesen)</span><strong style="color:${w.cloudLow >= 25 ? 'var(--caution)' : 'var(--text)'};">%${w.cloudLow}</strong></div>
+        <div class="cloud-layer-box"><span class="metric-label">Orta</span><strong>%${w.cloudMid}</strong></div>
+        <div class="cloud-layer-box"><span class="metric-label">Yüksek</span><strong>%${w.cloudHigh}</strong></div>
+        <div class="cloud-layer-box"><span class="metric-label">850hPa Rüzgar</span><strong style="color:var(--info);">${w.windSpeedKmh} km/s → ${w.driftToCompass}</strong></div>
       </div>
       <div class="cloud-hourly-strip mono">
         ${w.hourly.map((h) => {
@@ -1557,24 +1687,49 @@
     `;
   }
 
-  // ==================== 2D PUSULA & GPS ====================
+  // ==================== PUSULA, CEPHE, GPS & KAYITLI MEKANLAR ====================
   async function toggle2DCompass() {
     if (live.compassEnabled) {
       live.compassEnabled = false;
       detachOrientationIfUnused();
       renderSolarTab();
-      toast('2D pusula kapatıldı');
+      toast('Canlı pusula kapatıldı');
       return;
     }
     const ok = await requestSensorPermissionIfNeeded();
     if (!ok) {
-      toast('Pusula izni alınamadı');
+      toast('Bu cihazda pusula sensörü alınamadı');
       return;
     }
     live.compassEnabled = true;
     attachOrientationListeners();
     renderSolarTab();
-    toast('Canlı 2D pusula açıldı');
+    toast('Canlı pusula açıldı');
+  }
+
+  async function captureFacadeFromCompass() {
+    if (live.compassEnabled && live.compassHeading >= 0) {
+      sState.windowFacing = live.compassHeading;
+      saveSolarState();
+      renderSolarTab();
+      toast(`Cephe açısı alındı: ${sState.windowFacing}° ${Solar.azimuthToCompass(sState.windowFacing, false)}`);
+      return;
+    }
+    const ok = await requestSensorPermissionIfNeeded();
+    if (!ok) {
+      toast('Pusula sensörü desteklenmiyor — kaydırıcıdan derece seçebilirsiniz');
+      return;
+    }
+    live.pendingFacadeCapture = true;
+    attachOrientationListeners();
+    toast('Telefonu cepheye doğrultun — yön okunuyor...');
+    setTimeout(() => {
+      if (live.pendingFacadeCapture) {
+        live.pendingFacadeCapture = false;
+        detachOrientationIfUnused();
+        toast('Pusula verisi alınamadı — açıyı kaydırıcıdan ayarlayabilirsiniz');
+      }
+    }, 3500);
   }
 
   function requestGPS() {
@@ -1589,7 +1744,7 @@
         sState.lat = Math.round(p.coords.latitude * 10000) / 10000;
         sState.lng = Math.round(p.coords.longitude * 10000) / 10000;
         sState.tz = Math.round(-new Date().getTimezoneOffset() / 60);
-        sState.locationName = `GPS (${sState.lat.toFixed(2)}°, ${sState.lng.toFixed(2)}°)`;
+        sState.locationName = `GPS (${sState.lat.toFixed(3)}, ${sState.lng.toFixed(3)})`;
         saveSolarState();
         aimManualAtSun();
         renderSolarTab();
@@ -1601,37 +1756,93 @@
     );
   }
 
-  // ==================== GÜNÜ OYNAT ANİMASYONU ====================
+  function saveCurrentLocationPreset(customName) {
+    const clean = String(customName || '').trim();
+    if (!clean) return;
+    const entry = {
+      id: uid(),
+      name: clean,
+      lat: sState.lat,
+      lng: sState.lng,
+      tz: sState.tz,
+      windowFacing: sState.windowFacing,
+      obstacleEnabled: sState.obstacleEnabled,
+      obstacleMode: sState.obstacleMode,
+      obstacleHeight: sState.obstacleHeight,
+      obstacleDist: sState.obstacleDist,
+      obstacleAngle: sState.obstacleAngle,
+      obstacleAz: sState.obstacleAz,
+      obstacleHalfWidth: sState.obstacleHalfWidth
+    };
+    const existingIdx = sState.savedLocations.findIndex((x) => x.name.toLowerCase() === clean.toLowerCase());
+    if (existingIdx !== -1) sState.savedLocations[existingIdx] = entry;
+    else sState.savedLocations.unshift(entry);
+    if (sState.savedLocations.length > 20) sState.savedLocations.length = 20;
+    sState.cityId = `saved:${entry.id}`;
+    sState.locationName = clean;
+    live.saveDrawerOpen = false;
+    saveSolarState();
+    renderSolarTab();
+    toast(`Mekan kaydedildi: ${clean}`);
+  }
+
+  function loadSavedLocation(locId) {
+    const found = sState.savedLocations.find((x) => x.id === locId);
+    if (!found) return;
+    sState.cityId = `saved:${found.id}`;
+    sState.locationName = found.name;
+    sState.lat = found.lat;
+    sState.lng = found.lng;
+    sState.tz = found.tz;
+    sState.windowFacing = found.windowFacing ?? 180;
+    sState.obstacleEnabled = Boolean(found.obstacleEnabled);
+    sState.obstacleMode = found.obstacleMode || 'sector';
+    sState.obstacleHeight = found.obstacleHeight ?? 18;
+    sState.obstacleDist = found.obstacleDist ?? 25;
+    sState.obstacleAngle = found.obstacleAngle ?? 35.8;
+    sState.obstacleAz = found.obstacleAz ?? 225;
+    sState.obstacleHalfWidth = found.obstacleHalfWidth ?? 45;
+    live.weather = null;
+    saveSolarState();
+    aimManualAtSun();
+    renderSolarTab();
+    toast(`Mekan yüklendi: ${found.name}`);
+  }
+
+  function deleteSavedLocation(locId) {
+    sState.savedLocations = sState.savedLocations.filter((x) => x.id !== locId);
+    if (sState.cityId === `saved:${locId}`) {
+      sState.cityId = 'istanbul';
+      sState.locationName = 'İstanbul';
+      sState.lat = 41.0082;
+      sState.lng = 28.9784;
+      sState.tz = 3;
+    }
+    saveSolarState();
+    renderSolarTab();
+    toast('Kayıtlı mekan silindi');
+  }
+
+  // ==================== GÜNÜ OYNAT ====================
   function stopPlayDay() {
-    if (live.playDayTimer) {
-      clearInterval(live.playDayTimer);
-      live.playDayTimer = null;
-    }
-    if (live.playingDay) {
-      live.playingDay = false;
-      updatePlayBtnUI();
-    }
+    if (live.playDayTimer) { clearInterval(live.playDayTimer); live.playDayTimer = null; }
+    if (live.playingDay) { live.playingDay = false; updatePlayBtnUI(); }
   }
 
   function updatePlayBtnUI() {
     const playBtn = document.getElementById('solarPlayDayBtn');
     if (playBtn) {
       playBtn.classList.toggle('active', live.playingDay);
-      playBtn.textContent = live.playingDay ? '⏸ Durdur' : '▶ Oynat';
+      playBtn.textContent = live.playingDay ? 'Durdur' : 'Oynat';
     }
   }
 
   function togglePlayDay() {
-    if (live.playingDay) {
-      stopPlayDay();
-      return;
-    }
+    if (live.playingDay) { stopPlayDay(); return; }
     ensureDayCache();
-    const startMin = Math.max(300, Math.floor((live.cachedSummary?.sunriseMin || 390) - 20));
-    const endMin = Math.min(1320, Math.ceil((live.cachedSummary?.sunsetMin || 1110) + 20));
-    if (sState.minute < startMin || sState.minute >= endMin - 5) {
-      sState.minute = startMin;
-    }
+    const startMin = Math.max(240, Math.floor((live.cachedSummary?.sunriseMin || 390) - 25));
+    const endMin = Math.min(1320, Math.ceil((live.cachedSummary?.sunsetMin || 1110) + 25));
+    if (sState.minute < startMin || sState.minute >= endMin - 5) sState.minute = startMin;
     live.playingDay = true;
     updatePlayBtnUI();
 
@@ -1647,24 +1858,27 @@
       }
       if (!live.sensorActive) aimManualAtSun();
       renderSolarTab();
-    }, 80);
+    }, 85);
   }
 
-  // ==================== ALT SEKME GEÇİŞİ & ANA RENDER ====================
+  // ==================== GÖRÜNÜM GEÇİŞİ ====================
   function setSolarSubtab(sub) {
     stopPlayDay();
-    live.subtab = sub;
+    const valid = ['compass', 'camera', 'cloud'].includes(sub) ? sub : 'compass';
+    live.subtab = valid;
     document.querySelectorAll('[data-solar-subtab]').forEach((b) => {
-      b.classList.toggle('active', b.dataset.solarSubtab === sub);
+      b.classList.toggle('active', b.dataset.solarSubtab === valid);
     });
-    const camPanel = document.getElementById('solar-subtab-camera');
-    const cldPanel = document.getElementById('solar-subtab-cloud');
-    const plnPanel = document.getElementById('solar-subtab-plan');
-    if (camPanel) camPanel.style.display = sub === 'camera' ? 'block' : 'none';
-    if (cldPanel) cldPanel.style.display = sub === 'cloud' ? 'block' : 'none';
-    if (plnPanel) plnPanel.style.display = sub === 'plan' ? 'block' : 'none';
+    const panels = {
+      compass: document.getElementById('solar-subtab-compass'),
+      camera: document.getElementById('solar-subtab-camera'),
+      cloud: document.getElementById('solar-subtab-cloud')
+    };
+    Object.entries(panels).forEach(([k, el]) => {
+      if (el) el.style.display = k === valid ? 'flex' : 'none';
+    });
 
-    if (sub === 'camera') {
+    if (valid === 'camera') {
       startArLoop();
       drawArFrame();
     } else {
@@ -1678,44 +1892,121 @@
     const { year, month, day } = parseIsoDate(sState.dateIso);
     const pos = Solar.getSolarPosition(year, month, day, sState.minute, sState.lat, sState.lng, sState.tz);
     const winInfo = Solar.getWindowSunWindow(year, month, day, sState.lat, sState.lng, sState.tz, sState.windowFacing, sState.minute);
+    const obsInfo = getCurrentObstruction();
     const el = document.getElementById('solarCompassWrap');
-    if (el) el.innerHTML = buildCompassSVG(pos, live.cachedSummary, winInfo);
+    if (el) {
+      el.innerHTML = buildCompassSVG(pos, live.cachedSummary, winInfo, obsInfo);
+      bindDialClickEvents();
+    }
   }
 
+  // ==================== ANA RENDER ====================
   function renderSolarTab() {
-    const rootEl = document.getElementById('tab-solar');
-    if (!rootEl) return;
-
     ensureDayCache();
     const { year, month, day } = parseIsoDate(sState.dateIso);
     const pos = Solar.getSolarPosition(year, month, day, sState.minute, sState.lat, sState.lng, sState.tz);
     const summary = live.cachedSummary;
     const winInfo = Solar.getWindowSunWindow(year, month, day, sState.lat, sState.lng, sState.tz, sState.windowFacing, sState.minute);
+    const obsInfo = getCurrentObstruction();
 
-    const citySel = document.getElementById('solarCitySelect');
-    if (citySel && citySel.options.length === 0) {
-      citySel.innerHTML = Solar.TR_CITIES.map((c) => `<option value="${c.id}">${esc(c.name)}</option>`).join('') +
-        `<option value="gps">GPS Konumu</option>`;
+    // Üst bar koordinat göstergesi
+    const coordEl = document.getElementById('solarCoordMeta');
+    if (coordEl) {
+      const ns = sState.lat >= 0 ? 'K' : 'G';
+      const ew = sState.lng >= 0 ? 'D' : 'B';
+      coordEl.textContent = `${Math.abs(sState.lat).toFixed(2)}°${ns} · ${Math.abs(sState.lng).toFixed(2)}°${ew}`;
     }
-    if (citySel) citySel.value = sState.cityId;
+
+    // Konum seçici
+    const citySel = document.getElementById('solarCitySelect');
+    if (citySel) {
+      const savedOpts = sState.savedLocations.length > 0
+        ? `<optgroup label="Kayıtlı Mekanlar">${sState.savedLocations.map((l) => `<option value="saved:${esc(l.id)}">${esc(l.name)}</option>`).join('')}</optgroup>`
+        : '';
+      const cityOpts = `<optgroup label="Şehirler">${Solar.TR_CITIES.map((c) => `<option value="${c.id}">${esc(c.name)}</option>`).join('')}</optgroup>`;
+      const gpsOpt = `<option value="gps">${sState.cityId === 'gps' ? esc(sState.locationName) : 'GPS Konumu Al'}</option>`;
+      citySel.innerHTML = savedOpts + cityOpts + gpsOpt;
+      citySel.value = sState.cityId;
+    }
 
     const dateInp = document.getElementById('solarDateInput');
     if (dateInp && document.activeElement !== dateInp) dateInp.value = sState.dateIso;
 
+    const saveDrawer = document.getElementById('solarSaveLocDrawer');
+    if (saveDrawer) saveDrawer.style.display = live.saveDrawerOpen ? 'flex' : 'none';
+
+    const savedBar = document.getElementById('solarSavedLocationsBar');
+    if (savedBar) {
+      if (sState.savedLocations.length === 0) {
+        savedBar.style.display = 'none';
+        savedBar.innerHTML = '';
+      } else {
+        savedBar.style.display = 'flex';
+        savedBar.innerHTML = sState.savedLocations.map((loc) => {
+          const isAct = sState.cityId === `saved:${loc.id}`;
+          return `
+            <span class="saved-loc-pill ${isAct ? 'active' : ''}">
+              <button type="button" class="saved-loc-load" data-load-loc="${esc(loc.id)}">${esc(loc.name)}</button>
+              <button type="button" class="saved-loc-del" data-del-loc="${esc(loc.id)}" title="Sil">×</button>
+            </span>
+          `;
+        }).join('');
+        savedBar.querySelectorAll('[data-load-loc]').forEach((b) => b.addEventListener('click', () => loadSavedLocation(b.dataset.loadLoc)));
+        savedBar.querySelectorAll('[data-del-loc]').forEach((b) => b.addEventListener('click', () => deleteSavedLocation(b.dataset.delLoc)));
+      }
+    }
+
+    const tIso = todayIso();
+    const yIso = addDaysIso(tIso, 1);
+    const wIso = addDaysIso(tIso, 7);
+    const yr = new Date().getFullYear();
+    document.querySelectorAll('[data-solar-date-preset]').forEach((b) => {
+      const p = b.dataset.solarDatePreset;
+      const target = p === 'today' ? tIso : p === 'tomorrow' ? yIso : p === 'week' ? wIso : p === 'summer' ? `${yr}-06-21` : `${yr}-12-21`;
+      b.classList.toggle('active', sState.dateIso === target);
+    });
+
+    // Saat & Kaydırıcılar
     const timeStr = Solar.formatMinutes(sState.minute);
-    const slider = document.getElementById('solarTimeSlider');
-    if (slider) slider.value = sState.minute;
-    const fsSlider = document.getElementById('solarArFsSlider');
-    if (fsSlider) fsSlider.value = sState.minute;
-    const fsTime = document.getElementById('solarArFsTime');
-    if (fsTime) fsTime.textContent = timeStr;
+    ['solarTimeSlider', 'solarArInlineSlider', 'solarArFsSlider'].forEach((id) => {
+      const sl = document.getElementById(id);
+      if (sl) sl.value = sState.minute;
+    });
+    ['solarSelectedTime', 'solarArInlineTime', 'solarArFsTime'].forEach((id) => {
+      const el = document.getElementById(id);
+      if (el) el.textContent = timeStr;
+    });
 
-    document.getElementById('solarSelectedTime').textContent = timeStr;
     const badge = document.getElementById('solarPhaseBadge');
-    badge.textContent = pos.phaseLabel;
-    badge.className = `status-pill ${pos.phaseKey === 'GOLDEN' ? 'solar-golden' : pos.phaseKey === 'BLUE' ? 'solar-blue' : ''}`;
+    if (badge) {
+      if (obsInfo.active && obsInfo.blockedNow) {
+        badge.textContent = 'Engel Gölgesinde';
+        badge.className = 'phase-pill phase-blocked';
+      } else {
+        badge.textContent = pos.phaseLabel;
+        badge.className = `phase-pill ${pos.phaseKey === 'GOLDEN' ? 'phase-golden' : pos.phaseKey === 'BLUE' ? 'phase-blue' : ''}`;
+      }
+    }
 
-    // Hızlı saat atlama çipleri (Doğuş / Öğle / Altın / Batış)
+    let nextCountdown = '';
+    if (obsInfo.active && obsInfo.blockedNow && obsInfo.nextClearMin) {
+      nextCountdown = `Engelden çıkışa ${Solar.formatDuration(obsInfo.nextClearMin - sState.minute)}`;
+    } else if (obsInfo.active && !obsInfo.blockedNow && obsInfo.nextDropMin) {
+      nextCountdown = `Bina gölgesine ${Solar.formatDuration(obsInfo.nextDropMin - sState.minute)}`;
+    } else if (sState.dateIso === todayIso()) {
+      const mNow = nowMinutes();
+      if (summary.sunriseMin && mNow < summary.sunriseMin) nextCountdown = `Doğuşa ${Solar.formatDuration(summary.sunriseMin - mNow)}`;
+      else if (summary.goldenStartPM && mNow < summary.goldenStartPM) nextCountdown = `Altın saate ${Solar.formatDuration(summary.goldenStartPM - mNow)}`;
+      else if (summary.sunsetMin && mNow < summary.sunsetMin) nextCountdown = `Batışa ${Solar.formatDuration(summary.sunsetMin - mNow)}`;
+      else if (summary.blueEndPM && mNow < summary.blueEndPM) nextCountdown = `Karanlığa ${Solar.formatDuration(summary.blueEndPM - mNow)}`;
+    }
+    const cdEl = document.getElementById('solarNextCountdown');
+    if (cdEl) cdEl.textContent = nextCountdown || `Gün ışığı ${Solar.formatDuration(summary.daylightMinutes)}`;
+
+    // Yükseklik Eğrisi & Gün Bandı
+    renderElevationChart(pos, summary, obsInfo);
+    renderDaylightBand(summary, obsInfo);
+
     const quickChips = document.getElementById('solarQuickTimeChips');
     if (quickChips) {
       const items = [
@@ -1725,10 +2016,11 @@
         { lbl: `Batış ${Solar.formatMinutes(summary.sunsetMin)}`, m: Math.round(summary.sunsetMin || 1060) }
       ];
       quickChips.innerHTML = items.map((it) =>
-        `<button type="button" class="len-chip mono" data-quick-min="${it.m}">${it.lbl}</button>`
+        `<button type="button" class="micro-btn mono" data-quick-min="${it.m}">${it.lbl}</button>`
       ).join('');
       quickChips.querySelectorAll('[data-quick-min]').forEach((b) => {
         b.addEventListener('click', () => {
+          stopPlayDay();
           sState.minute = Number(b.dataset.quickMin);
           if (!live.sensorActive) aimManualAtSun();
           renderSolarTab();
@@ -1736,92 +2028,228 @@
       });
     }
 
-    let nextCountdown = '';
-    if (sState.dateIso === todayIso()) {
-      const mNow = nowMinutes();
-      if (summary.sunriseMin && mNow < summary.sunriseMin) nextCountdown = `Gündoğumuna ${Solar.formatDuration(summary.sunriseMin - mNow)}`;
-      else if (summary.goldenStartPM && mNow < summary.goldenStartPM) nextCountdown = `Altın Saate ${Solar.formatDuration(summary.goldenStartPM - mNow)}`;
-      else if (summary.sunsetMin && mNow < summary.sunsetMin) nextCountdown = `Günbatımına ${Solar.formatDuration(summary.sunsetMin - mNow)}!`;
-      else if (summary.blueEndPM && mNow < summary.blueEndPM) nextCountdown = `Mavi Saat sonuna ${Solar.formatDuration(summary.blueEndPM - mNow)}`;
+    const shVal = pos.shadowRatio !== null ? `${(sState.subjectHeight * pos.shadowRatio).toFixed(1)}m → ${pos.shadowCompass}` : '—';
+    const rel = winInfo.relation;
+    const metricsEl = document.getElementById('solarLiveMetrics');
+    if (metricsEl) {
+      metricsEl.innerHTML = `
+        <div class="metric-cell">
+          <span class="metric-label">Azimut / Yön</span>
+          <strong class="metric-val mono">${pos.azimuth.toFixed(1)}° ${pos.compass}</strong>
+        </div>
+        <div class="metric-cell">
+          <span class="metric-label">Yükseklik</span>
+          <strong class="metric-val mono" style="color:${obsInfo.blockedNow ? 'var(--danger)' : pos.elevation > 0 ? 'var(--accent)' : 'var(--text-muted)'};">${pos.elevation.toFixed(1)}°</strong>
+        </div>
+        <div class="metric-cell">
+          <span class="metric-label">Gölge (${sState.subjectHeight}m)</span>
+          <strong class="metric-val mono">${shVal}</strong>
+        </div>
+        <div class="metric-cell">
+          <span class="metric-label">Cepheye Açı · K</span>
+          <strong class="metric-val mono">${esc(rel.shortLabel)} · ${pos.estKelvin}</strong>
+        </div>
+      `;
     }
-    document.getElementById('solarNextCountdown').textContent = nextCountdown || `Gün ışığı: ${Solar.formatDuration(summary.daylightMinutes)}`;
 
-    const shadowText = pos.shadowRatio !== null ? `${(1.8 * pos.shadowRatio).toFixed(1)}m → ${pos.shadowCompass}` : '—';
-    document.getElementById('solarLiveMetrics').innerHTML = `
-      <div class="solar-stat"><span class="strip-k">Güneş Yönü</span><strong class="mono">${pos.azimuth}° ${pos.compass}</strong></div>
-      <div class="solar-stat"><span class="strip-k">Yükseklik</span><strong class="mono" style="color:${pos.elevation > 0 ? 'var(--accent)' : 'var(--text-muted)'};">${pos.elevation}°</strong></div>
-      <div class="solar-stat"><span class="strip-k">1.8m Gölge</span><strong class="mono">${shadowText}</strong></div>
-      <div class="solar-stat"><span class="strip-k">Kelvin</span><strong class="mono">${pos.estKelvin}</strong></div>
-    `;
-    document.getElementById('solarSetTip').textContent = pos.setTip;
+    const tipEl = document.getElementById('solarSetTip');
+    if (tipEl) tipEl.textContent = pos.setTip;
 
-    // 2D Pusula + Saat Takvimi + Pencere Cephe (Saat & Cephe sekmesi)
+    // 360° Pusula
     const compassBtn = document.getElementById('solarCompassLockBtn');
     if (compassBtn) {
       compassBtn.classList.toggle('active', live.compassEnabled);
-      compassBtn.textContent = live.compassEnabled ? `Pusula: ${live.compassHeading}°` : 'Canlı Pusula';
+      compassBtn.textContent = live.compassEnabled ? `Pusula ${live.compassHeading}°` : 'Canlı Pusula';
     }
-    document.getElementById('solarCompassWrap').innerHTML = buildCompassSVG(pos, summary, winInfo);
+    const compassWrap = document.getElementById('solarCompassWrap');
+    if (compassWrap) {
+      compassWrap.innerHTML = buildCompassSVG(pos, summary, winInfo, obsInfo);
+      bindDialClickEvents();
+    }
 
-    document.getElementById('solarTimelineGrid').innerHTML = `
-      <button class="solar-time-cell" data-jump-min="${Math.round(summary.blueStartAM || 0)}"><span class="strip-k">Mavi Saat (Sabah)</span><strong class="mono">${Solar.formatMinutes(summary.blueStartAM)}</strong><span class="solar-cell-sub mono">→ ${Solar.formatMinutes(summary.sunriseMin)}</span></button>
-      <button class="solar-time-cell highlight-gold" data-jump-min="${Math.round(summary.sunriseMin || 0)}"><span class="strip-k">Gündoğumu</span><strong class="mono">${Solar.formatMinutes(summary.sunriseMin)}</strong><span class="solar-cell-sub mono">${summary.sunriseAzimuth !== null ? `${summary.sunriseAzimuth}° ${summary.sunriseCompass}` : '—'}</span></button>
-      <button class="solar-time-cell" data-jump-min="${Math.round(summary.goldenEndAM || 0)}"><span class="strip-k">Altın Saat Bitiş</span><strong class="mono">${Solar.formatMinutes(summary.goldenEndAM)}</strong><span class="solar-cell-sub mono">+6° açı</span></button>
-      <button class="solar-time-cell" data-jump-min="${Math.round(summary.noonMin || 720)}"><span class="strip-k">Tepe Güneşi</span><strong class="mono">${Solar.formatMinutes(summary.noonMin)}</strong><span class="solar-cell-sub mono">Max ${summary.noonElevation}°</span></button>
-      <button class="solar-time-cell highlight-gold" data-jump-min="${Math.round(summary.goldenStartPM || 0)}"><span class="strip-k">Altın Saat (Akşam)</span><strong class="mono">${Solar.formatMinutes(summary.goldenStartPM)}</strong><span class="solar-cell-sub mono">→ ${Solar.formatMinutes(summary.sunsetMin)}</span></button>
-      <button class="solar-time-cell highlight-set" data-jump-min="${Math.round(summary.sunsetMin || 0)}"><span class="strip-k">Günbatımı</span><strong class="mono">${Solar.formatMinutes(summary.sunsetMin)}</strong><span class="solar-cell-sub mono">${summary.sunsetAzimuth !== null ? `${summary.sunsetAzimuth}° ${summary.sunsetCompass}` : '—'}</span></button>
-      <button class="solar-time-cell" data-jump-min="${Math.round(summary.blueEndPM || 0)}"><span class="strip-k">Mavi Saat Sonu</span><strong class="mono">${Solar.formatMinutes(summary.blueEndPM)}</strong><span class="solar-cell-sub mono">Karanlık</span></button>
-    `;
-    document.querySelectorAll('[data-jump-min]').forEach((b) => {
-      b.addEventListener('click', () => {
-        const m = Number(b.dataset.jumpMin);
-        if (m > 0) {
-          sState.minute = m;
-          aimManualAtSun(m);
-          setSolarSubtab('camera');
-          renderSolarTab();
-        }
+    // Gün Işığı Takvimi
+    const tlEl = document.getElementById('solarTimelineGrid');
+    if (tlEl) {
+      tlEl.innerHTML = `
+        <button class="milestone-cell" data-jump-min="${Math.round(summary.blueStartAM || 0)}"><span class="milestone-k">Mavi (Sabah)</span><strong class="milestone-v mono">${Solar.formatMinutes(summary.blueStartAM)}</strong><span class="milestone-sub mono">→ ${Solar.formatMinutes(summary.sunriseMin)}</span></button>
+        <button class="milestone-cell is-gold" data-jump-min="${Math.round(summary.sunriseMin || 0)}"><span class="milestone-k">Gündoğumu</span><strong class="milestone-v mono">${Solar.formatMinutes(summary.sunriseMin)}</strong><span class="milestone-sub mono">${summary.sunriseAzimuth !== null ? `${Math.round(summary.sunriseAzimuth)}° ${summary.sunriseCompass}` : '—'}</span></button>
+        <button class="milestone-cell" data-jump-min="${Math.round(summary.goldenEndAM || 0)}"><span class="milestone-k">Altın Bitiş</span><strong class="milestone-v mono">${Solar.formatMinutes(summary.goldenEndAM)}</strong><span class="milestone-sub mono">+6° açı</span></button>
+        <button class="milestone-cell" data-jump-min="${Math.round(summary.noonMin || 720)}"><span class="milestone-k">Tepe</span><strong class="milestone-v mono">${Solar.formatMinutes(summary.noonMin)}</strong><span class="milestone-sub mono">Max ${summary.noonElevation}°</span></button>
+        <button class="milestone-cell is-gold" data-jump-min="${Math.round(summary.goldenStartPM || 0)}"><span class="milestone-k">Altın (Akşam)</span><strong class="milestone-v mono">${Solar.formatMinutes(summary.goldenStartPM)}</strong><span class="milestone-sub mono">→ ${Solar.formatMinutes(summary.sunsetMin)}</span></button>
+        <button class="milestone-cell is-set" data-jump-min="${Math.round(summary.sunsetMin || 0)}"><span class="milestone-k">Günbatımı</span><strong class="milestone-v mono">${Solar.formatMinutes(summary.sunsetMin)}</strong><span class="milestone-sub mono">${summary.sunsetAzimuth !== null ? `${Math.round(summary.sunsetAzimuth)}° ${summary.sunsetCompass}` : '—'}</span></button>
+        <button class="milestone-cell" data-jump-min="${Math.round(summary.blueEndPM || 0)}"><span class="milestone-k">Mavi Sonu</span><strong class="milestone-v mono">${Solar.formatMinutes(summary.blueEndPM)}</strong><span class="milestone-sub mono">Karanlık</span></button>
+      `;
+      tlEl.querySelectorAll('[data-jump-min]').forEach((b) => {
+        b.addEventListener('click', () => {
+          const m = Number(b.dataset.jumpMin);
+          if (m > 0) { stopPlayDay(); sState.minute = m; if (!live.sensorActive) aimManualAtSun(m); renderSolarTab(); }
+        });
       });
-    });
+    }
 
+    // Cephe / Kamera Ekseni
     const winDirs = [
       { d: 0, l: 'K' }, { d: 45, l: 'KD' }, { d: 90, l: 'D' }, { d: 135, l: 'GD' },
       { d: 180, l: 'G' }, { d: 225, l: 'GB' }, { d: 270, l: 'B' }, { d: 315, l: 'KB' }
     ];
     const winBar = document.getElementById('windowDirButtons');
-    winBar.innerHTML = winDirs.map((w) =>
-      `<button class="brand-btn ${sState.windowFacing === w.d ? 'active' : ''}" data-wdir="${w.d}">${w.l} <span class="brand-cnt">${w.d}°</span></button>`
-    ).join('');
-    winBar.querySelectorAll('[data-wdir]').forEach((b) => {
-      b.addEventListener('click', () => {
-        sState.windowFacing = Number(b.dataset.wdir);
-        saveSolarState();
-        renderSolarTab();
+    if (winBar) {
+      winBar.innerHTML = winDirs.map((w) =>
+        `<button type="button" class="dir-btn ${Math.round(sState.windowFacing) === w.d ? 'active' : ''}" data-wdir="${w.d}">${w.l} <span class="mono">${w.d}°</span></button>`
+      ).join('');
+      winBar.querySelectorAll('[data-wdir]').forEach((b) => {
+        b.addEventListener('click', () => { sState.windowFacing = Number(b.dataset.wdir); saveSolarState(); renderSolarTab(); });
       });
-    });
+    }
 
-    document.getElementById('windowSunSummary').innerHTML = `
-      <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap;">
-        <div>
-          <div style="font-size:11px; color:var(--text-dim);">${winInfo.facingFull} (${winInfo.facingDeg}°) Direkt Güneş:</div>
-          <div class="mono" style="font-size:15px; font-weight:700; margin-top:2px; color:${winInfo.hasDirectSun ? 'var(--accent)' : 'var(--text-muted)'};">
-            ${esc(winInfo.rangeText)} ${winInfo.hasDirectSun ? `(${Solar.formatDuration(winInfo.durationMin)})` : ''}
+    const fSlider = document.getElementById('solarFacadeSlider');
+    if (fSlider) fSlider.value = Math.round(sState.windowFacing);
+    const fInput = document.getElementById('solarFacadeDegInput');
+    if (fInput && document.activeElement !== fInput) fInput.value = Math.round(sState.windowFacing);
+
+    const winSumEl = document.getElementById('windowSunSummary');
+    if (winSumEl) {
+      const relDegTxt = rel.key !== 'BELOW' ? `${rel.relDeg > 0 ? '+' : ''}${rel.relDeg}°` : '—';
+      winSumEl.innerHTML = `
+        <div class="facade-summary">
+          <div>
+            <div class="metric-label">${esc(winInfo.facingFull)} (${winInfo.facingDeg}°) Direkt Güneş</div>
+            <div class="mono" style="font-size:14.5px; font-weight:700; margin-top:2px; color:${winInfo.hasDirectSun ? 'var(--accent)' : 'var(--text-muted)'};">
+              ${esc(winInfo.rangeText)} ${winInfo.hasDirectSun ? `(${Solar.formatDuration(winInfo.durationMin)})` : ''}
+            </div>
+          </div>
+          <div style="text-align:right;">
+            <span class="tag ${winInfo.hittingNow ? 'tag-caution' : 'tag-safe'} mono">${winInfo.hittingNow ? 'Direkt Güneş' : 'Gölgede'}</span>
+            <div class="mono" style="font-size:11px; color:var(--text-muted); margin-top:4px;">${esc(rel.label)} (${relDegTxt})</div>
           </div>
         </div>
-        <span class="tag ${winInfo.hittingNow ? 'tag-caution' : 'tag-safe'} mono">
-          ${winInfo.hittingNow ? 'Direkt güneş alıyor' : 'Gölgede'}
-        </span>
-      </div>
-    `;
+      `;
+    }
 
+    renderObstaclePanel(obsInfo, pos);
+    renderHourlyTable(year, month, day);
     updateArControlsUI();
     updatePlayBtnUI();
     renderCloudTimerCard();
     renderCloudWeatherPanel();
-    if (live.subtab === 'camera' && rootEl.classList.contains('active')) {
-      startArLoop();
-      drawArFrame();
+    if (live.subtab === 'camera') { startArLoop(); drawArFrame(); }
+  }
+
+  function renderObstaclePanel(obsInfo, pos) {
+    const toggleBtn = document.getElementById('solarObstacleToggleBtn');
+    const bodyEl = document.getElementById('solarObstacleBody');
+    const summaryEl = document.getElementById('solarObstacleSummary');
+
+    if (toggleBtn) {
+      toggleBtn.classList.toggle('active', sState.obstacleEnabled);
+      toggleBtn.textContent = sState.obstacleEnabled ? 'Aktif' : 'Kapalı';
     }
+    if (bodyEl) bodyEl.style.display = sState.obstacleEnabled ? 'flex' : 'none';
+
+    const hInp = document.getElementById('solarObsHeightInput');
+    const dInp = document.getElementById('solarObsDistInput');
+    const aInp = document.getElementById('solarObsAngleInput');
+    const azInp = document.getElementById('solarObsAzInput');
+    const azValLbl = document.getElementById('solarObsAzReadout');
+    const sectorControls = document.getElementById('solarObsSectorWrap');
+
+    if (hInp && document.activeElement !== hInp) hInp.value = sState.obstacleHeight;
+    if (dInp && document.activeElement !== dInp) dInp.value = sState.obstacleDist;
+    if (aInp && document.activeElement !== aInp) aInp.value = sState.obstacleAngle;
+    if (azInp) azInp.value = Math.round(sState.obstacleAz);
+    if (azValLbl) azValLbl.textContent = `${Math.round(sState.obstacleAz)}° ${Solar.azimuthToCompass(sState.obstacleAz, false)}`;
+    if (sectorControls) sectorControls.style.display = sState.obstacleMode === 'sector' ? 'flex' : 'none';
+
+    document.querySelectorAll('[data-obs-mode]').forEach((b) => {
+      b.classList.toggle('active', b.dataset.obsMode === sState.obstacleMode);
+    });
+    document.querySelectorAll('[data-obs-width]').forEach((b) => {
+      b.classList.toggle('active', Number(b.dataset.obsWidth) === Number(sState.obstacleHalfWidth));
+    });
+
+    if (summaryEl) {
+      if (!sState.obstacleEnabled) {
+        summaryEl.innerHTML = `<div style="font-size:12px; color:var(--text-muted);">Karşı bina, tepe veya dar sokak gölgesini hesaplamak için aktif edin ya da AR kamerayla çatıyı ölçün.</div>`;
+      } else {
+        const stCls = obsInfo.blockedNow ? 'tag-danger' : obsInfo.nextDropMin ? 'tag-caution' : 'tag-safe';
+        const stTxt = obsInfo.blockedNow ? 'GÖLGEDE' : obsInfo.nextDropMin ? `DÜŞÜŞ ${Solar.formatMinutes(obsInfo.nextDropMin)}` : 'ENGEL YOK';
+        const winList = obsInfo.blockedWindows.length > 0
+          ? `Gölge saatleri: ${obsInfo.blockedWindows.map((w) => `${Solar.formatMinutes(w.startMin)}–${Solar.formatMinutes(w.endMin)}`).join(', ')}`
+          : `Açık güneş: ${Solar.formatDuration(obsInfo.directMinutes)}`;
+        summaryEl.innerHTML = `
+          <div class="callout-box ${obsInfo.blockedNow ? 'is-blocked' : ''}">
+            <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap; margin-bottom:4px;">
+              <span class="mono" style="font-size:11.5px; font-weight:700;">Engel ${sState.obstacleAngle}° ${sState.obstacleMode === 'all' ? '(360° Çevre)' : `(@ ${Math.round(sState.obstacleAz)}° ${Solar.azimuthToCompass(sState.obstacleAz, false)} ±${sState.obstacleHalfWidth}°)`}</span>
+              <span class="tag ${stCls} mono">${stTxt}</span>
+            </div>
+            <div style="font-size:12.5px; color:var(--text); font-weight:600;">${esc(obsInfo.summaryText)}</div>
+            <div class="mono" style="font-size:11px; color:var(--text-muted); margin-top:4px;">${esc(winList)} · Seçili saatte güneş ${pos.elevation.toFixed(1)}°</div>
+          </div>
+        `;
+      }
+    }
+  }
+
+  function renderHourlyTable(year, month, day) {
+    const wrap = document.getElementById('solarHourlyTableWrap');
+    if (!wrap) return;
+
+    document.querySelectorAll('[data-subj-height]').forEach((b) => {
+      b.classList.toggle('active', Number(b.dataset.subjHeight) === Number(sState.subjectHeight));
+    });
+
+    const rows = Solar.getHourlySchedule(year, month, day, sState.lat, sState.lng, sState.tz, {
+      facingDeg: sState.windowFacing,
+      subjectHeight: sState.subjectHeight,
+      obstacleAngleDeg: sState.obstacleEnabled ? sState.obstacleAngle : 0,
+      obstacleMode: sState.obstacleMode,
+      obstacleAzDeg: sState.obstacleAz,
+      obstacleHalfWidthDeg: sState.obstacleHalfWidth
+    });
+
+    const activeHour = Math.round(sState.minute / 60);
+
+    wrap.innerHTML = `
+      <table class="hourly-table mono">
+        <thead>
+          <tr>
+            <th>Saat</th>
+            <th>Azimut</th>
+            <th>Yüks.</th>
+            <th>Gölge (${sState.subjectHeight}m)</th>
+            <th>Cephe (${Math.round(sState.windowFacing)}°)</th>
+            <th>Faz</th>
+          </tr>
+        </thead>
+        <tbody>
+          ${rows.map((r) => {
+            const isSel = r.hour === activeHour;
+            const shTxt = r.shadowMeters !== null ? `${r.shadowMeters.toFixed(1)}m ${r.shadowCompass}` : '—';
+            const fazCls = r.blockedByObstacle ? 'st-blocked' : r.phaseKey === 'GOLDEN' ? 'st-golden' : r.phaseKey === 'BLUE' ? 'st-blue' : '';
+            const fazTxt = r.blockedByObstacle ? 'Bina Gölgesi' : r.phaseLabel;
+            return `
+              <tr class="hourly-row ${isSel ? 'active' : ''} ${r.blockedByObstacle ? 'is-blocked' : ''}" data-hour-jump="${r.minute}">
+                <td class="col-time">${r.timeText}</td>
+                <td>${r.azimuth.toFixed(0)}° ${r.compass}</td>
+                <td>${r.elevation.toFixed(1)}°</td>
+                <td>${shTxt}</td>
+                <td class="${r.relation.directIntoFacade ? 'col-direct' : ''}">${esc(r.relation.shortLabel)}</td>
+                <td><span class="phase-dot ${fazCls}"></span>${esc(fazTxt)}</td>
+              </tr>
+            `;
+          }).join('')}
+        </tbody>
+      </table>
+    `;
+
+    wrap.querySelectorAll('[data-hour-jump]').forEach((tr) => {
+      tr.addEventListener('click', () => {
+        stopPlayDay();
+        sState.minute = Number(tr.dataset.hourJump);
+        if (!live.sensorActive) aimManualAtSun();
+        renderSolarTab();
+      });
+    });
   }
 
   function buildSolarReport() {
@@ -1829,53 +2257,74 @@
     const { year, month, day } = parseIsoDate(sState.dateIso);
     const summary = live.cachedSummary;
     const winInfo = Solar.getWindowSunWindow(year, month, day, sState.lat, sState.lng, sState.tz, sState.windowFacing, sState.minute);
+    const obsInfo = getCurrentObstruction();
+    const rows = Solar.getHourlySchedule(year, month, day, sState.lat, sState.lng, sState.tz, {
+      facingDeg: sState.windowFacing,
+      subjectHeight: sState.subjectHeight,
+      obstacleAngleDeg: sState.obstacleEnabled ? sState.obstacleAngle : 0,
+      obstacleMode: sState.obstacleMode,
+      obstacleAzDeg: sState.obstacleAz,
+      obstacleHalfWidthDeg: sState.obstacleHalfWidth
+    });
 
     const lines = [
-      `SET GÜNEŞ & DOĞAL IŞIK TAKVİMİ`,
-      `Konum: ${sState.locationName} (${sState.lat.toFixed(3)}, ${sState.lng.toFixed(3)})`,
+      `SETAMP SOLAR — GÜNEŞ & DOĞAL IŞIK PLANI`,
+      `Konum: ${sState.locationName} (${sState.lat.toFixed(4)}, ${sState.lng.toFixed(4)})`,
       `Tarih: ${sState.dateIso}`,
       `────────────────────────────────`,
       `Sabah Mavi Saat: ${Solar.formatMinutes(summary.blueStartAM)} – ${Solar.formatMinutes(summary.sunriseMin)}`,
       `Gündoğumu: ${Solar.formatMinutes(summary.sunriseMin)} (${summary.sunriseAzimuth}° ${summary.sunriseCompass})`,
-      `Sabah Altın Saat Bitişi: ${Solar.formatMinutes(summary.goldenEndAM)}`,
-      `Tepe Güneşi (Noon): ${Solar.formatMinutes(summary.noonMin)} (Max ${summary.noonElevation}°)`,
+      `Sabah Altın Bitiş: ${Solar.formatMinutes(summary.goldenEndAM)}`,
+      `Tepe Güneşi: ${Solar.formatMinutes(summary.noonMin)} (Max ${summary.noonElevation}°)`,
       `Akşam Altın Saat: ${Solar.formatMinutes(summary.goldenStartPM)} – ${Solar.formatMinutes(summary.sunsetMin)}`,
       `Günbatımı: ${Solar.formatMinutes(summary.sunsetMin)} (${summary.sunsetAzimuth}° ${summary.sunsetCompass})`,
-      `Akşam Mavi Saat Sonu: ${Solar.formatMinutes(summary.blueEndPM)}`,
+      `Akşam Mavi Sonu: ${Solar.formatMinutes(summary.blueEndPM)}`,
       `Toplam Gün Işığı: ${Solar.formatDuration(summary.daylightMinutes)}`,
       ``,
-      `PENCERE / CEPHE (${winInfo.facingFull} ${winInfo.facingDeg}°):`,
+      `CEPHE / PENCERE (${winInfo.facingFull} ${winInfo.facingDeg}°):`,
       `• Direkt Güneş: ${winInfo.rangeText}${winInfo.hasDirectSun ? ` (${Solar.formatDuration(winInfo.durationMin)})` : ''}`
     ];
+
+    if (obsInfo.active) {
+      lines.push(``);
+      lines.push(`BİNA / ENGEL GÖLGE HESABI (${sState.obstacleAngle}°):`);
+      lines.push(`• ${obsInfo.summaryText}`);
+    }
+
+    lines.push(``);
+    lines.push(`SAATLİK ÖZET (Gölge ${sState.subjectHeight}m):`);
+    rows.forEach((r) => {
+      if (r.elevation >= -2) {
+        const sh = r.shadowMeters !== null ? `${r.shadowMeters.toFixed(1)}m ${r.shadowCompass}` : '—';
+        lines.push(`${r.timeText} | ${String(Math.round(r.azimuth)).padStart(3, ' ')}° ${r.compass.padEnd(2, ' ')} | Yüks ${r.elevation.toFixed(0).padStart(2, ' ')}° | Gölge ${sh} | ${r.blockedByObstacle ? 'ENGEL GÖLGESİ' : r.relation.shortLabel}`);
+      }
+    });
 
     if (live.weather) {
       lines.push(``);
       lines.push(`CANLI BULUT & RÜZGAR (${live.weather.fetchedAt}):`);
-      lines.push(`• Toplam Bulut: %${live.weather.cloudTotal} (Alçak/Kesen: %${live.weather.cloudLow})`);
-      lines.push(`• Bulut Rüzgarı: ${live.weather.windSpeedKmh} km/s → ${live.weather.driftToCompass} yönüne`);
+      lines.push(`• Toplam Bulut: %${live.weather.cloudTotal} (Alçak: %${live.weather.cloudLow}) | 850hPa: ${live.weather.windSpeedKmh} km/s → ${live.weather.driftToCompass}`);
     }
     return lines.join('\n');
   }
 
+  // ==================== OLAY BAĞLANTILARI ====================
   function bindArCanvasDrag() {
     const canvas = document.getElementById('solarArCanvas');
     if (!canvas) return;
-
-    const onDown = (clientX, clientY) => {
+    const onDown = (x, y) => {
       live.dragging = true;
-      live.dragStartX = clientX;
-      live.dragStartY = clientY;
+      live.dragStartX = x;
+      live.dragStartY = y;
       live.dragStartAz = live.manualAz;
       live.dragStartEl = live.manualEl;
       live.dragStartOffset = live.headingOffsetDeg;
     };
-
-    const onMove = (clientX, clientY) => {
+    const onMove = (x, y) => {
       if (!live.dragging) return;
-      const dx = clientX - live.dragStartX;
-      const dy = clientY - live.dragStartY;
+      const dx = x - live.dragStartX;
+      const dy = y - live.dragStartY;
       if (live.sensorActive && live.sensorReceived) {
-        // Canlı sensör aktifken yatay sürükleme pusula ince kalibrasyonu yapar
         live.headingOffsetDeg = live.dragStartOffset - dx * 0.25;
         if (live.lastOrientation) {
           const o = live.lastOrientation;
@@ -1887,75 +2336,62 @@
       }
       drawArFrame();
     };
-
     const onUp = () => { live.dragging = false; };
-
     canvas.addEventListener('pointerdown', (e) => {
       onDown(e.clientX, e.clientY);
       try { canvas.setPointerCapture(e.pointerId); } catch (_) {}
     });
-    canvas.addEventListener('pointermove', (e) => {
-      if (live.dragging) {
-        e.preventDefault();
-        onMove(e.clientX, e.clientY);
-      }
-    });
+    canvas.addEventListener('pointermove', (e) => { if (live.dragging) { e.preventDefault(); onMove(e.clientX, e.clientY); } });
     canvas.addEventListener('pointerup', onUp);
     canvas.addEventListener('pointercancel', onUp);
   }
 
-  function bindSolarEvents() {
+  function bindAllEvents() {
+    // Tema geçişi
+    const themeLabels = { studio: 'Stüdyo teması', light: 'Açık tema (Gün ışığı)', night: 'Gece kırmızı set modu' };
+    document.querySelectorAll('.theme-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        setTheme(btn.dataset.theme);
+        toast(themeLabels[btn.dataset.theme] || 'Tema güncellendi');
+      });
+    });
+    document.getElementById('mobileThemeBtn')?.addEventListener('click', () => {
+      const order = ['studio', 'light', 'night'];
+      const next = order[(order.indexOf(sState.theme) + 1) % order.length];
+      setTheme(next);
+      toast(themeLabels[next]);
+    });
+
+    // Görünüm sekmeleri (Desktop + Mobil Alt Menü)
     document.querySelectorAll('[data-solar-subtab]').forEach((btn) => {
       btn.addEventListener('click', () => setSolarSubtab(btn.dataset.solarSubtab));
     });
 
-    const camBtn = document.getElementById('solarArCameraBtn');
-    if (camBtn) camBtn.addEventListener('click', startLiveCamera);
-
-    const calBtn = document.getElementById('solarArCalibrateBtn');
-    if (calBtn) calBtn.addEventListener('click', calibrateToRealSun);
-
-    const fsBtn = document.getElementById('solarArFullscreenBtn');
-    if (fsBtn) fsBtn.addEventListener('click', () => toggleArFullscreen());
-
-    const aimSunBtn = document.getElementById('solarArAimSunBtn');
-    if (aimSunBtn) {
-      aimSunBtn.addEventListener('click', () => {
-        aimManualAtSun();
-        drawArFrame();
-      });
-    }
-
-    document.querySelectorAll('[data-ar-az]').forEach((b) => {
-      b.addEventListener('click', () => {
-        live.manualAz = Number(b.dataset.arAz);
-        live.manualEl = 20;
-        drawArFrame();
-      });
+    // AR Kamera kontrolleri
+    document.getElementById('solarArCameraBtn')?.addEventListener('click', startLiveCamera);
+    document.getElementById('solarArCalibrateBtn')?.addEventListener('click', calibrateToRealSun);
+    document.getElementById('solarArCaptureRoofBtn')?.addEventListener('click', captureRoofFromArCrosshair);
+    document.getElementById('solarArFullscreenBtn')?.addEventListener('click', () => toggleArFullscreen());
+    document.getElementById('solarArAimSunBtn')?.addEventListener('click', () => { aimManualAtSun(); drawArFrame(); });
+    document.getElementById('solarObsMeasureArBtn')?.addEventListener('click', () => {
+      setSolarSubtab('camera');
+      toast('Nişangahı bina çatısına tutup "Çatı Açısı Ölç" butonuna dokunun');
     });
 
-    const onTimeSlide = (val) => {
-      stopPlayDay();
-      sState.minute = Number(val);
-      renderSolarTab();
-    };
-    const playDayBtn = document.getElementById('solarPlayDayBtn');
-    if (playDayBtn) playDayBtn.addEventListener('click', togglePlayDay);
-
+    // Zaman kontrolleri
+    const onTimeSlide = (val) => { stopPlayDay(); sState.minute = Number(val); renderSolarTab(); };
+    document.getElementById('solarPlayDayBtn')?.addEventListener('click', togglePlayDay);
     document.querySelectorAll('[data-solar-shift]').forEach((b) => {
       b.addEventListener('click', () => {
         stopPlayDay();
-        const delta = Number(b.dataset.solarShift || 0);
-        sState.minute = Math.max(300, Math.min(1320, sState.minute + delta));
+        sState.minute = Math.max(240, Math.min(1320, sState.minute + Number(b.dataset.solarShift || 0)));
         if (!live.sensorActive) aimManualAtSun();
         renderSolarTab();
       });
     });
-
-    const slider = document.getElementById('solarTimeSlider');
-    if (slider) slider.addEventListener('input', (e) => onTimeSlide(e.target.value));
-    const fsSlider = document.getElementById('solarArFsSlider');
-    if (fsSlider) fsSlider.addEventListener('input', (e) => onTimeSlide(e.target.value));
+    ['solarTimeSlider', 'solarArInlineSlider', 'solarArFsSlider'].forEach((id) => {
+      document.getElementById(id)?.addEventListener('input', (e) => onTimeSlide(e.target.value));
+    });
 
     const resetNow = () => {
       stopPlayDay();
@@ -1965,77 +2401,182 @@
       renderSolarTab();
       toast('Şu anki saate dönüldü');
     };
-    const nowBtn = document.getElementById('solarNowBtn');
-    if (nowBtn) nowBtn.addEventListener('click', resetNow);
-    const fsNowBtn = document.getElementById('solarArFsNowBtn');
-    if (fsNowBtn) fsNowBtn.addEventListener('click', resetNow);
+    document.getElementById('solarNowBtn')?.addEventListener('click', resetNow);
+    document.getElementById('solarArFsNowBtn')?.addEventListener('click', resetNow);
 
-    const citySel = document.getElementById('solarCitySelect');
-    if (citySel) {
-      citySel.addEventListener('change', (e) => {
-        if (e.target.value === 'gps') { requestGPS(); return; }
-        const c = Solar.TR_CITIES.find((x) => x.id === e.target.value);
-        if (c) {
-          sState.cityId = c.id;
-          sState.locationName = c.name;
-          sState.lat = c.lat;
-          sState.lng = c.lng;
-          sState.tz = c.tz;
-          live.weather = null;
-          saveSolarState();
-          aimManualAtSun();
-          renderSolarTab();
-        }
+    // Hızlı tarih düğmeleri
+    document.querySelectorAll('[data-solar-date-preset]').forEach((b) => {
+      b.addEventListener('click', () => {
+        const p = b.dataset.solarDatePreset;
+        const yr = new Date().getFullYear();
+        const t = todayIso();
+        if (p === 'today') sState.dateIso = t;
+        else if (p === 'tomorrow') sState.dateIso = addDaysIso(t, 1);
+        else if (p === 'week') sState.dateIso = addDaysIso(t, 7);
+        else if (p === 'summer') sState.dateIso = `${yr}-06-21`;
+        else if (p === 'winter') sState.dateIso = `${yr}-12-21`;
+        aimManualAtSun();
+        renderSolarTab();
       });
-    }
+    });
 
-    const gpsBtn = document.getElementById('solarGpsBtn');
-    if (gpsBtn) gpsBtn.addEventListener('click', requestGPS);
+    // Konum & Kayıtlı mekanlar
+    document.getElementById('solarCitySelect')?.addEventListener('change', (e) => {
+      const val = e.target.value;
+      if (val === 'gps') { requestGPS(); return; }
+      if (val.startsWith('saved:')) { loadSavedLocation(val.slice(6)); return; }
+      const c = Solar.TR_CITIES.find((x) => x.id === val);
+      if (c) {
+        sState.cityId = c.id;
+        sState.locationName = c.name;
+        sState.lat = c.lat;
+        sState.lng = c.lng;
+        sState.tz = c.tz;
+        live.weather = null;
+        saveSolarState();
+        aimManualAtSun();
+        renderSolarTab();
+      }
+    });
+    document.getElementById('solarGpsBtn')?.addEventListener('click', requestGPS);
 
-    const dateInp = document.getElementById('solarDateInput');
-    if (dateInp) {
-      dateInp.addEventListener('change', (e) => {
-        if (e.target.value) {
-          sState.dateIso = e.target.value;
-          aimManualAtSun();
-          renderSolarTab();
-        }
-      });
-    }
+    const saveLocInp = document.getElementById('solarSaveLocNameInput');
+    document.getElementById('solarSaveLocToggleBtn')?.addEventListener('click', () => {
+      live.saveDrawerOpen = !live.saveDrawerOpen;
+      renderSolarTab();
+      if (live.saveDrawerOpen && saveLocInp) {
+        saveLocInp.value = sState.cityId === 'gps' ? '' : sState.locationName;
+        saveLocInp.focus();
+      }
+    });
+    const doSaveLoc = () => {
+      if (saveLocInp && saveLocInp.value.trim()) {
+        saveCurrentLocationPreset(saveLocInp.value);
+        saveLocInp.value = '';
+      }
+    };
+    document.getElementById('solarSaveLocConfirmBtn')?.addEventListener('click', doSaveLoc);
+    saveLocInp?.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); doSaveLoc(); } });
 
-    const compBtn = document.getElementById('solarCompassLockBtn');
-    if (compBtn) compBtn.addEventListener('click', toggle2DCompass);
+    document.getElementById('solarDateInput')?.addEventListener('change', (e) => {
+      if (e.target.value) { sState.dateIso = e.target.value; aimManualAtSun(); renderSolarTab(); }
+    });
 
-    const wBtn = document.getElementById('solarRefreshWeatherBtn');
-    if (wBtn) wBtn.addEventListener('click', () => fetchLiveCloudData(false));
+    // Cephe açısı
+    document.getElementById('solarFacadeSlider')?.addEventListener('input', (e) => {
+      sState.windowFacing = Solar.normalizeDeg(Number(e.target.value));
+      saveSolarState();
+      renderSolarTab();
+    });
+    document.getElementById('solarFacadeDegInput')?.addEventListener('input', (e) => {
+      const v = Number(e.target.value);
+      if (!Number.isNaN(v)) { sState.windowFacing = Solar.normalizeDeg(v); saveSolarState(); renderSolarTab(); }
+    });
+    document.getElementById('solarFacadeCaptureBtn')?.addEventListener('click', captureFacadeFromCompass);
 
-    const repBtn = document.getElementById('exportSolarReportBtn');
-    if (repBtn) {
-      repBtn.addEventListener('click', () => {
-        if (window.SetAppOpenReport) window.SetAppOpenReport('Güneş & Doğal Işık Takvimi', buildSolarReport());
-      });
-    }
+    // Bina / Engel Gölgesi
+    document.getElementById('solarObstacleToggleBtn')?.addEventListener('click', () => {
+      sState.obstacleEnabled = !sState.obstacleEnabled;
+      saveSolarState();
+      renderSolarTab();
+    });
+    const hInp = document.getElementById('solarObsHeightInput');
+    const dInp = document.getElementById('solarObsDistInput');
+    const syncAngleFromHD = () => {
+      sState.obstacleEnabled = true;
+      sState.obstacleHeight = Math.max(0.5, Number(hInp?.value) || 0.5);
+      sState.obstacleDist = Math.max(1, Number(dInp?.value) || 1);
+      sState.obstacleAngle = Solar.calcObstructionAngle(sState.obstacleHeight, sState.obstacleDist);
+      saveSolarState();
+      renderSolarTab();
+    };
+    hInp?.addEventListener('input', syncAngleFromHD);
+    dInp?.addEventListener('input', syncAngleFromHD);
+    document.getElementById('solarObsAngleInput')?.addEventListener('input', (e) => {
+      const ang = Math.max(0, Math.min(85, Number(e.target.value) || 0));
+      sState.obstacleEnabled = ang > 0;
+      sState.obstacleAngle = Math.round(ang * 10) / 10;
+      sState.obstacleHeight = Math.round(sState.obstacleDist * Math.tan(ang * DEG) * 10) / 10;
+      saveSolarState();
+      renderSolarTab();
+    });
+    document.getElementById('solarObsAzInput')?.addEventListener('input', (e) => {
+      sState.obstacleAz = Solar.normalizeDeg(Number(e.target.value));
+      saveSolarState();
+      renderSolarTab();
+    });
+    document.getElementById('solarObsAlignSunBtn')?.addEventListener('click', () => {
+      const { year, month, day } = parseIsoDate(sState.dateIso);
+      const curPos = Solar.getSolarPosition(year, month, day, sState.minute, sState.lat, sState.lng, sState.tz);
+      sState.obstacleAz = Math.round(curPos.azimuth);
+      saveSolarState();
+      renderSolarTab();
+    });
+    document.querySelectorAll('[data-obs-mode]').forEach((b) => {
+      b.addEventListener('click', () => { sState.obstacleMode = b.dataset.obsMode; saveSolarState(); renderSolarTab(); });
+    });
+    document.querySelectorAll('[data-obs-width]').forEach((b) => {
+      b.addEventListener('click', () => { sState.obstacleHalfWidth = Number(b.dataset.obsWidth) || 45; saveSolarState(); renderSolarTab(); });
+    });
+
+    // Özne yüksekliği
+    document.querySelectorAll('[data-subj-height]').forEach((b) => {
+      b.addEventListener('click', () => { sState.subjectHeight = Number(b.dataset.subjHeight) || 1.8; saveSolarState(); renderSolarTab(); });
+    });
+
+    // Pusula & Hava
+    document.getElementById('solarCompassLockBtn')?.addEventListener('click', toggle2DCompass);
+    document.getElementById('solarRefreshWeatherBtn')?.addEventListener('click', () => fetchLiveCloudData(false));
+
+    // Rapor modalı
+    document.getElementById('exportSolarReportBtn')?.addEventListener('click', () => {
+      openReportModal('Güneş & Doğal Işık Planı', buildSolarReport());
+    });
+    document.querySelectorAll('[data-close-modal]').forEach((b) => {
+      b.addEventListener('click', () => document.getElementById(b.dataset.closeModal)?.classList.remove('open'));
+    });
+    document.querySelectorAll('.modal-backdrop').forEach((bg) => {
+      bg.addEventListener('click', (e) => { if (e.target === bg) bg.classList.remove('open'); });
+    });
+    document.getElementById('shareWhatsappBtn')?.addEventListener('click', () => {
+      const text = document.getElementById('reportPreviewText')?.textContent?.trim();
+      if (text) window.open(`https://wa.me/?text=${encodeURIComponent(text)}`, '_blank', 'noopener');
+    });
+    document.getElementById('copyReportBtn')?.addEventListener('click', async () => {
+      const text = document.getElementById('reportPreviewText')?.textContent || '';
+      try {
+        await navigator.clipboard.writeText(text);
+        toast('Rapor panoya kopyalandı');
+      } catch (_) {
+        const ta = document.createElement('textarea');
+        ta.value = text;
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand('copy');
+        document.body.removeChild(ta);
+        toast('Rapor panoya kopyalandı');
+      }
+    });
+    document.getElementById('printReportBtn')?.addEventListener('click', () => {
+      document.body.classList.add('printing-report');
+      const cleanup = () => document.body.classList.remove('printing-report');
+      window.addEventListener('afterprint', cleanup, { once: true });
+      window.print();
+      setTimeout(cleanup, 1500);
+    });
 
     bindArCanvasDrag();
   }
 
-  window.SetSolarUI = {
-    init() {
-      aimManualAtSun();
-      bindSolarEvents();
-      renderSolarTab();
-    },
-    render: renderSolarTab,
-    onTabShow() {
-      if (live.subtab === 'camera') {
-        startArLoop();
-        drawArFrame();
-      }
-    },
-    onTabHide() {
-      stopPlayDay();
-      stopArLoop();
-      if (live.cameraActive) stopLiveCamera();
+  document.addEventListener('DOMContentLoaded', () => {
+    setTheme(sState.theme);
+    aimManualAtSun();
+    bindAllEvents();
+    setSolarSubtab(live.subtab);
+    renderSolarTab();
+
+    if ('serviceWorker' in navigator && (location.protocol === 'http:' || location.protocol === 'https:')) {
+      navigator.serviceWorker.register('./sw.js?v=29').then((reg) => reg.update()).catch(() => {});
     }
-  };
+  });
 })();

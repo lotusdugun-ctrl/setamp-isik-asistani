@@ -3,935 +3,365 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-  <meta name="theme-color" content="#1e222b" />
-  <title>SetAmp — Işık Ekibi</title>
+  <meta name="theme-color" content="#0b0c0e" />
+  <title>SetAmp Solar — Güneş Yönü &amp; Saat</title>
   <link rel="manifest" href="./manifest.json" />
   <link rel="icon" type="image/svg+xml" href="./assets/icon.svg" />
-  <link rel="stylesheet" href="./css/styles.css?v=27" />
+  <link rel="stylesheet" href="./css/styles.css?v=29" />
 </head>
 <body>
   <div class="app-shell">
-    <!-- ==================== DESKTOP SIDEBAR ==================== -->
-    <aside class="sidebar" aria-label="Ana Menü">
-      <div>
-        <div class="sidebar-brand">
-          <div class="brand-left">
-            <div class="brand-mark" aria-hidden="true">
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor">
-                <path d="M13 2L3 14h7l-1 8 10-12h-7l1-8z"/>
-              </svg>
-            </div>
-            <div style="min-width:0;">
-              <span class="brand-name">SetAmp</span>
-              <span class="brand-tagline">Işık &amp; Güç Yönetimi</span>
-            </div>
+    <!-- ==================== TOP INSTRUMENT HEADER ==================== -->
+    <header class="topbar">
+      <div class="topbar-inner">
+        <div class="brand">
+          <div class="brand-mark" aria-hidden="true">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+              <circle cx="12" cy="12" r="9" opacity="0.45"/>
+              <path d="M5.5 15.5 Q 12 7.5 18.5 15.5" stroke="var(--accent)" stroke-width="1.9" stroke-linecap="round"/>
+              <circle cx="14.5" cy="11.2" r="2.2" fill="var(--accent)" stroke="none"/>
+              <circle cx="12" cy="12" r="1.1" fill="currentColor" stroke="none"/>
+            </svg>
           </div>
-          <span class="brand-volt-tag mono">230V</span>
+          <div class="brand-text">
+            <span class="brand-name">SetAmp <span class="brand-accent">Solar</span></span>
+            <span id="solarCoordMeta" class="brand-meta mono">41.01°K · 28.98°D</span>
+          </div>
         </div>
 
-        <nav class="sidebar-nav">
-          <div class="nav-group-label">Elektrik</div>
-
-          <button class="side-nav-btn active" data-tab="calc">
-            <span class="side-nav-left">
-              <span class="nav-icon-box">
-                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                  <path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z"/>
-                </svg>
-              </span>
-              <span>
-                Hat Yükü
-                <span class="side-nav-sub">Amper, kW ve risk</span>
-              </span>
-            </span>
-          </button>
-
-          <button class="side-nav-btn" data-tab="catalog">
-            <span class="side-nav-left">
-              <span class="nav-icon-box">
-                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                  <circle cx="12" cy="10" r="5"/>
-                  <path d="M9 18h6M10 21h4M12 15v3"/>
-                </svg>
-              </span>
-              <span>
-                Lambalar
-                <span class="side-nav-sub">Kapasite ve kablolar</span>
-              </span>
-            </span>
-            <span id="sideLampCountPill" class="count-pill count-pill-soft mono">114</span>
-          </button>
-
-          <button class="side-nav-btn" data-tab="solar">
-            <span class="side-nav-left">
-              <span class="nav-icon-box">
-                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                  <circle cx="12" cy="12" r="4"/>
-                  <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/>
-                </svg>
-              </span>
-              <span>
-                Güneş &amp; Bulut
-                <span class="side-nav-sub">Pusula, saat ve bulut</span>
-              </span>
-            </span>
-          </button>
-
-          <div class="nav-group-label">Ekipman</div>
-
-          <button class="side-nav-btn" data-tab="truck">
-            <span class="side-nav-left">
-              <span class="nav-icon-box">
-                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                  <rect x="1" y="4" width="15" height="12" rx="2"/>
-                  <path d="M16 8h4l3 4v4h-7V8z"/>
-                  <circle cx="6" cy="18" r="2"/>
-                  <circle cx="18" cy="18" r="2"/>
-                </svg>
-              </span>
-              <span>
-                Kamyon
-                <span class="side-nav-sub">Malzeme ve ekip takibi</span>
-              </span>
-            </span>
-            <span id="sideTruckBadge" class="count-pill" style="display:none;">0</span>
-          </button>
-
-          <button class="side-nav-btn" data-tab="expendables">
-            <span class="side-nav-left">
-              <span class="nav-icon-box">
-                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                  <path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/>
-                  <polyline points="3.27 6.96 12 12.01 20.73 6.96"/>
-                  <line x1="12" y1="22.08" x2="12" y2="12"/>
-                </svg>
-              </span>
-              <span>
-                Sarf Stok
-                <span class="side-nav-sub">Jelatin, difüzyon, bant</span>
-              </span>
-            </span>
-            <span id="sideExpBadge" class="count-pill" style="display:none;">0</span>
-          </button>
+        <nav class="desktop-mode-nav" aria-label="Görünüm Modları">
+          <button type="button" class="mode-tab active" data-solar-subtab="compass">Pusula &amp; Saat</button>
+          <button type="button" class="mode-tab" data-solar-subtab="camera">Canlı AR</button>
+          <button type="button" class="mode-tab" data-solar-subtab="cloud">Bulut Sayacı</button>
         </nav>
-      </div>
 
-      <div class="sidebar-footer">
-        <button type="button" id="openQuickCaptureSideBtn" class="btn btn-primary" style="width:100%; margin-bottom:10px; height:38px; font-weight:800;">
-          ⚡ Hızlı Not / Çoklu Ver
-        </button>
-        <button id="sidebarLiveCard" class="sidebar-live-card" title="Aktif hat özetine git">
-          <div style="display:flex; align-items:center; justify-content:space-between; margin-bottom:5px;">
-            <span style="font-size:10.5px; color:var(--text-dim); font-weight:700; letter-spacing:0.06em; text-transform:uppercase;">Aktif Hat</span>
-            <span id="sideLiveBadge" class="tag mono" style="font-size:10.5px;">YÜK YOK</span>
+        <div class="topbar-actions">
+          <div class="theme-switcher desktop-theme-switcher" role="group" aria-label="Tema Seçimi">
+            <button type="button" class="theme-btn active" data-theme="studio" title="Mat karbon stüdyo teması">Stüdyo</button>
+            <button type="button" class="theme-btn" data-theme="light" title="Dış çekim gün ışığı modu">Açık</button>
+            <button type="button" class="theme-btn" data-theme="night" title="Karanlık set kırmızı gece modu">Gece</button>
           </div>
-          <div id="sideLiveCable" class="mono" style="font-size:13px; font-weight:700;">16A Kablo</div>
-          <div id="sideLiveStats" class="mono" style="font-size:12px; color:var(--text-muted); margin-top:2px;">0.0A • 0.0 kW</div>
-          <div class="side-live-bar-track">
-            <div id="sideLiveBarFill" class="side-live-bar-fill" style="width:0%;"></div>
-          </div>
-        </button>
-
-        <div class="theme-switcher" role="group" aria-label="Görünüm Modu">
-          <button class="theme-btn active" data-theme="studio" title="Dengeli stüdyo grafit teması">Stüdyo</button>
-          <button class="theme-btn" data-theme="light" title="Dış çekim ve gün ışığı için açık tema">Açık</button>
-          <button class="theme-btn" data-theme="night" title="Karanlık sette ışık sızdırmayan kırmızı gece modu">Gece</button>
+          <button type="button" id="mobileThemeBtn" class="btn btn-ghost btn-xs mobile-theme-btn" aria-label="Tema Değiştir">Stüdyo</button>
+          <button type="button" id="exportSolarReportBtn" class="btn btn-soft btn-xs">Rapor</button>
         </div>
-      </div>
-    </aside>
-
-    <!-- ==================== MOBILE TOPBAR ==================== -->
-    <header class="mobile-topbar">
-      <div class="mobile-brand">
-        <div class="brand-mark">
-          <svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor">
-            <path d="M13 2L3 14h7l-1 8 10-12h-7l1-8z"/>
-          </svg>
-        </div>
-        <span class="brand-name">SetAmp</span>
-      </div>
-      <div class="mobile-topbar-actions">
-        <button type="button" id="openQuickCaptureTopBtn" class="quick-cap-top-btn" title="İşini bölmeden hızlı set notu / ekibe malzeme ver veya geri al">⚡ Hızlı Not</button>
-        <button id="mobileLiveChip" class="live-chip mono">
-          <span class="live-dot"></span>
-          <span id="mobileLiveText">16A • 0A</span>
-        </button>
-        <button id="mobileThemeBtn" class="icon-pill-btn" aria-label="Tema Değiştir">Stüdyo</button>
       </div>
     </header>
 
-    <!-- ==================== MAIN STAGE ==================== -->
-    <main class="main-stage">
-      <div class="main-inner">
-      <!-- =========================================================
-           TAB 1: HESAPLAYICI (KABLO, AMPER/kW & RİSK)
-           ========================================================= -->
-      <section id="tab-calc" class="tab-panel active">
-        <div class="page-header">
-          <div>
-            <h1 class="page-title">Hat yükü</h1>
-            <p class="page-sub">Kabloyu seç, bağladığın lambaları ekle.</p>
-          </div>
-          <div style="display:flex; gap:7px; flex-wrap:wrap;">
-            <button id="exportLoadReportBtn" class="btn btn-soft btn-sm">
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>
-              Rapor
-            </button>
-            <button id="sendLoadToTruckBtn" class="btn btn-soft btn-sm">
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="1" y="4" width="15" height="12" rx="2"/><path d="M16 8h4l3 4v4h-7V8z"/><circle cx="6" cy="18" r="2"/><circle cx="18" cy="18" r="2"/></svg>
-              Kamyona Aktar
-            </button>
-          </div>
-        </div>
+    <!-- ==================== MAIN INSTRUMENT STAGE ==================== -->
+    <main class="stage">
+      <div class="stage-inner">
 
-        <!-- 0. Çoklu Hat / Jeneratör Çıkış Şeridi (Hat 1, Hat 2, + Hat Ekle & Toplam kW) -->
-        <div id="calcLinesBar" class="calc-lines-bar" aria-label="Elektrik Hatları"></div>
-
-        <!-- 1. Temiz Kablo Şeridi (Amper + kW birlikte) -->
-        <div id="calcCableSelector" class="cable-strip" role="listbox" aria-label="Kablo Seçimi"></div>
-
-        <!-- 2. Ana Güç & Risk Göstergesi (Hero) -->
-        <div id="riskBanner" class="hero-card">
-          <!-- JS tarafından doldurulur -->
-        </div>
-
-        <!-- 3. Çalışma Alanı (Sol: Fazlar + Uyarılar + Bağlı Lambalar | Sağ: Lamba Seçici) -->
-        <div class="calc-workspace">
-          <div>
-            <!-- 3 Faz R-S-T Kartı (Sadece trifaze kabloda görünür!) -->
-            <div id="phaseSectionCard" class="section-card" style="display:none;">
-              <div class="section-head">
-                <h2 class="section-title">
-                  <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/></svg>
-                  Faz Dağılımı (R / S / T)
-                </h2>
-                <button id="autoBalanceBtn" class="btn btn-soft btn-sm">Fazları Dengele</button>
-              </div>
-              <div id="phaseBarsContainer" class="phase-stack"></div>
+        <!-- KONUM, TARİH & KEŞİF ŞERİDİ -->
+        <section class="control-ribbon" aria-label="Konum ve Tarih">
+          <div class="ribbon-main">
+            <div class="ribbon-loc-group">
+              <select id="solarCitySelect" class="select" aria-label="Konum Seç"></select>
+              <button type="button" id="solarGpsBtn" class="btn btn-soft btn-sm" title="Mevcut GPS konumunu al">GPS</button>
+              <button type="button" id="solarSaveLocToggleBtn" class="btn btn-soft btn-sm" title="Mevcut konumu ve açıları kaydet">Kaydet</button>
             </div>
 
-            <!-- Uyarılar (Sadece aktif uyarı varsa görünür!) -->
-            <div id="warningsContainer" class="warning-stack" style="display:none;"></div>
+            <div class="ribbon-date-group">
+              <input id="solarDateInput" class="input mono" type="date" aria-label="Tarih" />
+              <button type="button" id="solarNowBtn" class="btn btn-primary btn-sm">Şimdi</button>
+            </div>
+          </div>
 
-            <!-- Bağlı Lambalar + Hızlı Ekleme (Tek Kart) -->
-            <div class="section-card">
-              <div class="section-head" style="margin-bottom:8px;">
-                <h2 class="section-title">
-                  <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="10" r="5"/><path d="M9 18h6M10 21h4M12 15v3"/></svg>
-                  Hızlı Lamba Seç &amp; Bağlı Lambalar <span id="connectedCount" class="tag mono">0</span>
-                </h2>
-                <div style="display:flex; gap:6px; align-items:center;">
-                  <button id="openMobilePickerBtn" class="btn btn-primary btn-sm mobile-picker-head-btn">🔍 Tüm Lambalar</button>
-                  <button id="clearLoadBtn" class="btn btn-danger-soft btn-sm">Temizle</button>
+          <div id="solarSaveLocDrawer" class="save-loc-drawer" style="display:none;">
+            <input id="solarSaveLocNameInput" class="input" placeholder="Mekan adı (ör. Karaköy Sokağı, Beykoz Plato)..." />
+            <button type="button" id="solarSaveLocConfirmBtn" class="btn btn-primary btn-sm">Mekanı Kaydet</button>
+          </div>
+
+          <div class="ribbon-sub">
+            <div class="date-presets" role="group" aria-label="Hızlı Tarih">
+              <button type="button" class="preset-chip mono" data-solar-date-preset="today">Bugün</button>
+              <button type="button" class="preset-chip mono" data-solar-date-preset="tomorrow">Yarın</button>
+              <button type="button" class="preset-chip mono" data-solar-date-preset="week">+7 Gün</button>
+              <button type="button" class="preset-chip mono" data-solar-date-preset="summer">21 Haz</button>
+              <button type="button" class="preset-chip mono" data-solar-date-preset="winter">21 Ara</button>
+            </div>
+            <div id="solarSavedLocationsBar" class="saved-locs-bar" style="display:none;"></div>
+          </div>
+        </section>
+
+        <!-- =========================================================
+             GÖRÜNÜM 1: PUSULA, YÜKSEKLİK EĞRİSİ, CEPHE, ENGEL & ÇİZELGE
+             ========================================================= -->
+        <section id="solar-subtab-compass" class="view-panel active">
+          <!-- HERO KOKPİT: 360° Pusula (Sol) + Telemetri & Yükseklik Eğrisi (Sağ) -->
+          <div class="cockpit-grid">
+            <article class="panel dial-panel">
+              <div class="panel-head">
+                <div>
+                  <h2 class="panel-title">360° Güneş &amp; Gölge Pusulası</h2>
+                  <p class="panel-sub">Saat noktalarına dokunarak konumu inceleyin</p>
+                </div>
+                <button type="button" id="solarCompassLockBtn" class="btn btn-soft btn-xs">Canlı Pusula</button>
+              </div>
+              <div id="solarCompassWrap" class="compass-wrap"></div>
+              <div class="dial-legend mono">
+                <span><i class="leg-mark leg-sun"></i>Güneş Yolu</span>
+                <span><i class="leg-mark leg-facade"></i>Cephe</span>
+                <span><i class="leg-mark leg-obs"></i>Engel</span>
+                <span><i class="leg-mark leg-shadow"></i>Gölge</span>
+              </div>
+            </article>
+
+            <article class="panel telemetry-panel">
+              <div class="telemetry-top">
+                <div class="time-hero">
+                  <span id="solarSelectedTime" class="hero-clock mono">12:00</span>
+                  <span id="solarPhaseBadge" class="phase-pill">Gün Işığı</span>
+                </div>
+                <span id="solarNextCountdown" class="countdown-meta mono"></span>
+              </div>
+
+              <!-- Güneş Yükseklik Eğrisi & Gün Işığı Bandı -->
+              <div class="curve-housing">
+                <div id="solarElevationChart" class="elevation-chart"></div>
+                <div id="solarDaylightBand" class="daylight-band"></div>
+                <input id="solarTimeSlider" class="range-input" type="range" min="240" max="1320" step="5" value="720" aria-label="Saat Seç" />
+
+                <div class="scrub-toolbar">
+                  <div class="shift-group">
+                    <button type="button" class="micro-btn mono" data-solar-shift="-60">−1sa</button>
+                    <button type="button" class="micro-btn mono" data-solar-shift="-15">−15dk</button>
+                    <button type="button" class="micro-btn mono" data-solar-shift="15">+15dk</button>
+                    <button type="button" class="micro-btn mono" data-solar-shift="60">+1sa</button>
+                  </div>
+                  <button type="button" id="solarPlayDayBtn" class="btn btn-soft btn-xs play-btn">Oynat</button>
+                </div>
+
+                <div id="solarQuickTimeChips" class="quick-milestones"></div>
+              </div>
+
+              <!-- 4 Hassas Ölçüm Kutusu -->
+              <div id="solarLiveMetrics" class="metrics-grid"></div>
+
+              <!-- Işık Karakteri Notu -->
+              <div id="solarSetTip" class="set-tip-line"></div>
+            </article>
+          </div>
+
+          <!-- GÜN IŞIĞI TAKVİMİ (7 DÖNÜM NOKTASI) -->
+          <article class="panel milestones-panel">
+            <div class="panel-head">
+              <h2 class="panel-title">Gün Işığı Takvimi</h2>
+              <span class="panel-hint">Saate dokunarak pusulayı o ana alın</span>
+            </div>
+            <div id="solarTimelineGrid" class="milestones-grid"></div>
+          </article>
+
+          <!-- CEPHE / KAMERA EKSENİ & BİNA / ENGEL GÖLGESİ -->
+          <div class="planning-grid">
+            <article class="panel">
+              <div class="panel-head">
+                <div>
+                  <h2 class="panel-title">Cephe / Kamera Ekseni</h2>
+                  <p class="panel-sub">Pencere veya kamera bakış yönü (0°–359°)</p>
+                </div>
+                <button type="button" id="solarFacadeCaptureBtn" class="btn btn-soft btn-xs">Pusuladan Al</button>
+              </div>
+
+              <div class="degree-control">
+                <input id="solarFacadeSlider" class="range-input" type="range" min="0" max="359" step="1" value="180" aria-label="Cephe derecesi" />
+                <div class="deg-input-box mono">
+                  <input id="solarFacadeDegInput" class="input mono" type="number" min="0" max="359" value="180" aria-label="Cephe derecesi sayı" />
+                  <span>°</span>
                 </div>
               </div>
-              <div class="calc-inline-search-wrap">
-                <input id="calcInlineSearchInput" class="input" type="search" autocomplete="off" placeholder="🔍 Hızlı lamba ekle (M40, 1200d, Par64, Vortex, Dedo)..." />
-                <div id="calcInlineSuggest" class="pro-suggest-menu" style="display:none;"></div>
-              </div>
-              <div id="calcQuickAddStrip" class="qset-grid" style="margin-bottom:10px;"></div>
-              <div id="connectedList" class="clean-list"></div>
-            </div>
-          </div>
 
-          <!-- Sağ Panel (Desktop'ta sabit / Mobilde temiz alt çekmece) -->
-          <div id="pickerDrawerWrap" class="picker-drawer-wrap">
-            <div class="section-card picker-card">
-              <div class="section-head">
-                <h2 class="section-title">
-                  <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
-                  Lamba Ekle
-                </h2>
-                <div style="display:flex; gap:6px; align-items:center;">
-                  <button id="openCustomLampBtn1" class="btn btn-soft btn-sm">+ Özel</button>
-                  <button id="closeMobilePickerBtn" class="icon-pill-btn picker-close-mobile">Kapat</button>
+              <div id="windowDirButtons" class="dir-grid"></div>
+              <div id="windowSunSummary" class="callout-box"></div>
+            </article>
+
+            <article class="panel">
+              <div class="panel-head">
+                <div>
+                  <h2 class="panel-title">Bina / Engel Gölgesi</h2>
+                  <p class="panel-sub">Güneşin bina veya tepe arkasına düşüş saati</p>
+                </div>
+                <div class="head-actions">
+                  <button type="button" id="solarObsMeasureArBtn" class="btn btn-soft btn-xs">AR ile Ölç</button>
+                  <button type="button" id="solarObstacleToggleBtn" class="toggle-pill mono">Kapalı</button>
                 </div>
               </div>
-              <input id="quickLampSearch" class="input" type="search" placeholder="Lamba ara (M18, 600d, MG2400, SkyPanel)..." style="margin-bottom:8px;" />
-              <div id="quickBrandPills" class="brand-grid"></div>
-              <div id="quickPickerList" class="picker-scroll"></div>
-            </div>
-          </div>
-        </div>
-      </section>
 
-      <!-- =========================================================
-           TAB 2: KAÇ ADET? (LAMBA & KABLO REHBERİ)
-           ========================================================= -->
-      <section id="tab-catalog" class="tab-panel">
-        <div class="page-header">
-          <div>
-            <h1 class="page-title">Lambalar</h1>
-            <p class="page-sub">Seçtiğin kabloda her lambadan kaç tane güvenle yakabileceğin.</p>
-          </div>
-          <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
-            <div class="segmented">
-              <button class="seg-btn active" data-subtab="lamps">Lambalar (<span id="catalogLampCount">114</span>)</button>
-              <button class="seg-btn" data-subtab="cables">Kablolar (5)</button>
-            </div>
-            <button id="openCustomLampBtn2" class="btn btn-primary btn-sm">+ Özel Lamba</button>
-          </div>
-        </div>
-
-        <!-- Alt Sekme: Lambalar -->
-        <div id="subtab-lamps">
-          <div id="catalogCableSelector" class="cable-strip"></div>
-
-          <div class="section-card catalog-filter-card">
-            <div class="filter-bar catalog-filter-row">
-              <input id="catalogSearch" class="input" type="search" placeholder="Marka, model veya güç ara..." />
-              <select id="catalogTypeSelect" class="select"></select>
-            </div>
-            <div id="catalogWattPills" class="chip-row" style="margin-bottom:6px;"></div>
-            <div id="catalogBrandPills" class="brand-grid brand-grid-scroll" style="margin-bottom:0;"></div>
-          </div>
-
-          <div id="catalogGrid" class="cards-grid"></div>
-        </div>
-
-        <!-- Alt Sekme: Kablo Standartları -->
-        <div id="subtab-cables" style="display:none;">
-          <div id="cableGuideGrid" class="cards-grid"></div>
-        </div>
-      </section>
-
-      <!-- =========================================================
-           TAB 3: KAMYON LİSTESİ & BAŞKA EKİBE VERİLEN (KAĞIT LİSTE NETLİĞİ)
-           ========================================================= -->
-      <section id="tab-truck" class="tab-panel">
-        <div class="page-header truck-page-header">
-          <div class="truck-header-top">
-            <div style="min-width:0;">
-              <h1 class="page-title" id="truckProjectHeading">Kamyon</h1>
-              <p class="page-sub" id="truckRentalSubtitle">Kamyon Listesi &amp; Başka Ekibe Verilenler</p>
-            </div>
-            <div class="truck-header-tools">
-              <button type="button" id="openQuickCaptureTruckBtn" class="btn btn-safe btn-xs">⚡ Hızlı Ver</button>
-              <button type="button" id="openPasteListModalBtn" class="btn btn-soft btn-xs">📋 Yapıştır</button>
-              <button type="button" id="toggleTruckQuickAddBtn" class="btn btn-primary btn-xs">+ Ekle</button>
-              <button id="exportTruckReportBtn" class="btn btn-soft btn-xs">Rapor</button>
-            </div>
-          </div>
-          <div class="segmented truck-main-seg">
-            <button class="seg-btn active" data-truck-mode="all">📦 Kamyon Listesi (<span id="truckCountTab" class="mono">0</span>)</button>
-            <button class="seg-btn" data-truck-mode="distro">📤 Başka Ekibe Verilen (<span id="distroSubtabCount" class="mono">0</span>)</button>
-          </div>
-          <span id="truckIssueTabCount" style="display:none;">0</span>
-        </div>
-
-        <div id="truckLocationSummary" class="truck-where-strip"></div>
-
-        <!-- ALT SEKME 1: KAMYON LİSTESİ -->
-        <div id="truck-subtab-inventory">
-          <div class="truck-top-bar">
-            <input id="truckSearch" class="input" type="search" placeholder="Malzeme ara (XT52, 32A, C-Stand)..." />
-          </div>
-
-          <!-- Açılır Hızlı Ekleme & Araçlar (Varsayılan Gizli) -->
-          <div id="truckQuickAddCollapsible" class="section-card quick-list-card collapsible-box" style="margin-bottom:8px;">
-            <form id="truckQuickAddForm" class="quick-add-row" style="position:relative;">
-              <input id="truckQuickAddInput" class="input" autocomplete="off" placeholder="Ekipman yaz veya seç (M18, 16A, C-Stand, Kablo)..." required />
-              <div id="truckQuickSuggest" class="pro-suggest-menu" style="display:none;"></div>
-              <input id="truckQuickQtyInput" class="input mono" type="number" min="1" max="500" value="1" aria-label="Adet" />
-              <button type="submit" class="btn btn-primary">Ekle</button>
-            </form>
-            <div id="truckQuickChips" class="quick-strip-scroll" aria-label="Tek dokunuşla ekle"></div>
-            <div class="quick-tools-row">
-              <button type="button" id="toggleTruckSettingsBtn" class="btn btn-soft btn-sm">Şablon / Proje</button>
-              <button type="button" id="truckToCalcBtn" class="btn btn-soft btn-sm">Yük Hesabına</button>
-              <button type="button" id="openAddTruckItemBtn" class="btn btn-soft btn-sm">+ Detaylı</button>
-            </div>
-          </div>
-
-          <!-- Açılır Proje & Hazır Şablon Ayarı -->
-          <div id="truckSettingsCard" class="section-card collapsible-box" style="margin-top:0; margin-bottom:8px;">
-            <div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap:10px;">
-              <div>
-                <label class="field-label" for="projectNameInput">Proje / Set Adı</label>
-                <input id="projectNameInput" class="input" type="text" placeholder="Ör. X Dizisi - 14. Bölüm" />
-              </div>
-              <div>
-                <label class="field-label" for="rentalHouseInput">Kamyon / Kiralama Notu</label>
-                <input id="rentalHouseInput" class="input" type="text" placeholder="Ör. 34 ABC 123 / Kiralama Listesi" />
-              </div>
-              <div>
-                <label class="field-label" for="templateSelect">Hazır Liste Yükle</label>
-                <div style="display:flex; gap:6px;">
-                  <select id="templateSelect" class="select"></select>
-                  <button id="applyTemplateBtn" class="btn btn-primary btn-sm" style="height:37px; white-space:nowrap;">Yükle</button>
-                </div>
-              </div>
-            </div>
-          </div>
-
-          <!-- Sade Kategori Sekmeleri + Kağıt Liste (Paydos sayımı kaldırıldı) -->
-          <div class="section-card truck-list-card">
-            <div id="truckCategoryPills" class="chip-row" style="margin-bottom:6px;"></div>
-            <div id="truckList"></div>
-          </div>
-        </div>
-
-        <!-- ALT SEKME 2: BAŞKA EKİBE VERİLEN (TEK KOMPAKT KART + KİMDE NE VAR?) -->
-        <div id="truck-subtab-distro" style="display:none;">
-          <div class="section-card quick-list-card distro-unified-card" style="margin-bottom:8px;">
-            <form id="distroAddForm" class="distro-simple-form">
-              <select id="distroDeptSelect" class="select" aria-label="Birim Seç" style="display:none;"></select>
-
-              <!-- Satır 1: Akıllı Tek Cümle / Hızlı Arama Çubuğu -->
-              <div class="qc-sentence-row" style="position:relative;">
-                <input id="distroSentenceInput" class="input" autocomplete="off" placeholder="⚡ Tek cümle yaz (prodüksiyon mizar türk kablo) veya malzeme ara..." />
-                <div id="distroItemSuggest" class="pro-suggest-menu" style="display:none;"></div>
-                <button type="button" id="distroVoiceBtn" class="btn btn-soft qc-mic-btn" title="Sesle Söyle">🎙️</button>
-                <button type="button" id="distroSentenceCommitBtn" class="btn btn-primary" style="height:37px; padding:0 13px; font-weight:800;">📤 Ver</button>
-              </div>
-              <div id="distroSentencePreview" class="qc-inline-preview" style="display:none;"></div>
-
-              <!-- Satır 2: Kompakt Ekip Seçici + Yeni Ekip -->
-              <div class="distro-compact-row">
-                <div class="distro-step-head">
-                  <span class="distro-step-label">1. EKİP SEÇ</span>
-                  <div style="display:flex; align-items:center; gap:8px;">
-                    <button type="button" id="distroToggleNoteBtn" class="distro-note-toggle">+ Not / Özel Adet</button>
-                    <button type="button" id="distroToggleNewDeptBtn" class="distro-note-toggle">+ Yeni Ekip</button>
+              <div id="solarObstacleBody" class="obs-body" style="display:none;">
+                <div class="obs-inputs">
+                  <div>
+                    <label class="field-label" for="solarObsHeightInput">Yükseklik (m)</label>
+                    <input id="solarObsHeightInput" class="input mono" type="number" min="1" max="300" step="1" value="18" />
+                  </div>
+                  <div>
+                    <label class="field-label" for="solarObsDistInput">Mesafe (m)</label>
+                    <input id="solarObsDistInput" class="input mono" type="number" min="1" max="500" step="1" value="25" />
+                  </div>
+                  <div>
+                    <label class="field-label" for="solarObsAngleInput">Engel Açısı (°)</label>
+                    <input id="solarObsAngleInput" class="input mono" type="number" min="0" max="85" step="0.5" value="35.8" />
                   </div>
                 </div>
-                <div id="distroDeptQuickStrip" class="distro-dept-grid" aria-label="Hızlı ekip seç"></div>
-                <div id="distroNewDeptWrap" style="display:none; gap:6px; margin-top:5px;">
-                  <input id="distroNewDeptInput" class="input" placeholder="Yeni ekip adı (ör. VFX, 2. Ünite)..." />
-                  <button type="button" id="distroSaveNewDeptBtn" class="btn btn-primary btn-sm" style="height:35px;">Ekle</button>
-                </div>
-              </div>
 
-              <!-- Satır 3: Dokun -> Anında Ver (+1 / +2 / +3 / +5) -->
-              <div class="distro-compact-row">
-                <div class="distro-step-head" style="flex-wrap:nowrap;">
-                  <span class="distro-step-label" style="display:inline-flex; align-items:center; gap:5px; min-width:0; white-space:nowrap;">2. DOKUN → VER <span id="distroActiveDeptHint" class="distro-target-pill mono">Kamera</span></span>
-                  <div id="distroFastMultRow" class="distro-mult-bar" style="flex-wrap:nowrap; flex-shrink:0;"></div>
+                <div class="segmented obs-mode-seg">
+                  <button type="button" class="seg-btn active" data-obs-mode="sector">Belirli Yön (Bina)</button>
+                  <button type="button" class="seg-btn" data-obs-mode="all">360° Çevre (Sokak)</button>
                 </div>
-                <div id="distroQuickItemPicker" class="distro-quick-grid" aria-label="Tek tıkla malzeme ver"></div>
-              </div>
 
-              <!-- Açılır Özel Adet & Kişi/Yer Notu Satırı (Varsayılan Gizli — Ekranı Kalabalıklaştırmaz) -->
-              <div id="distroNoteWrap" style="display:none;" class="distro-extra-drawer">
-                <div class="distro-action-row" style="margin-bottom:6px;">
-                  <input id="distroCustomItemInput" class="input" autocomplete="off" placeholder="Özel malzeme adı..." />
-                  <div class="stepper distro-qty-stepper">
-                    <button type="button" id="distroQtyDec" aria-label="Azalt">−</button>
-                    <span id="distroQtyVal" class="mono">1</span>
-                    <button type="button" id="distroQtyInc" aria-label="Artır">+</button>
+                <div id="solarObsSectorWrap" class="obs-sector-box">
+                  <div class="obs-sector-head">
+                    <span class="field-label" style="margin:0;">Engel Yönü <strong id="solarObsAzReadout" class="mono">225° GB</strong></span>
+                    <button type="button" id="solarObsAlignSunBtn" class="text-action-btn">Güneşe Hizala</button>
                   </div>
-                  <button type="submit" class="btn btn-primary" style="height:35px; padding:0 12px;">Ekle</button>
+                  <input id="solarObsAzInput" class="range-input" type="range" min="0" max="359" step="1" value="225" aria-label="Engel yönü" />
+                  <div class="obs-width-row">
+                    <span class="obs-width-lbl">Genişlik</span>
+                    <button type="button" class="micro-btn mono" data-obs-width="25">Dar ±25°</button>
+                    <button type="button" class="micro-btn mono active" data-obs-width="45">Bina ±45°</button>
+                    <button type="button" class="micro-btn mono" data-obs-width="75">Blok ±75°</button>
+                  </div>
                 </div>
-                <input id="distroNoteInput" class="input" placeholder="Kişi veya yer notu (ör. Ahmet - Yemek çadırı)..." />
-                <div id="distroLiveStockHint" class="distro-stock-hint mono" style="margin-top:4px;"></div>
               </div>
-            </form>
+
+              <div id="solarObstacleSummary"></div>
+            </article>
           </div>
 
-          <div class="section-card">
-            <div class="section-head" style="margin-bottom:8px;">
-              <h2 class="section-title" id="distroHeaderSummary">Kimde Ne Var?</h2>
-              <div style="display:flex; gap:6px; flex-wrap:wrap; align-items:center;">
-                <button id="exportDistroReportBtn" class="btn btn-soft btn-sm">Rapor</button>
-                <button id="clearAllDistroBtn" class="btn btn-danger-soft btn-sm">Hepsi Geldi</button>
+          <!-- SAATLİK GÜNEŞ ÇİZELGESİ -->
+          <article class="panel">
+            <div class="panel-head">
+              <div>
+                <h2 class="panel-title">Saatlik Güneş Çizelgesi</h2>
+                <p class="panel-sub">Her saat için azimut, yükseklik, gölge boyu ve cephe ilişkisi</p>
+              </div>
+              <div class="height-selector">
+                <span class="height-lbl">Özne</span>
+                <button type="button" class="micro-btn mono active" data-subj-height="1.8">1.8m</button>
+                <button type="button" class="micro-btn mono" data-subj-height="4">4m Ayak</button>
+                <button type="button" class="micro-btn mono" data-subj-height="10">10m</button>
               </div>
             </div>
-            <div class="segmented distro-view-seg" style="margin-bottom:8px;">
-              <button type="button" class="seg-btn active" data-dview="byDept">👥 Birime Göre</button>
-              <button type="button" class="seg-btn" data-dview="byItem">🔌 Malzemeye Göre</button>
-            </div>
-            <div id="distroDeptFilterRow" class="quick-strip-scroll" style="display:none; margin-bottom:8px;"></div>
-            <div id="distroSummaryList" class="clean-list" style="gap:8px;"></div>
-          </div>
-        </div>
-      </section>
+            <div id="solarHourlyTableWrap" class="table-wrap"></div>
+          </article>
+        </section>
 
-      <!-- =========================================================
-           TAB 4: SARF STOK (JELATİN, DİFÜZYON & BANT)
-           ========================================================= -->
-      <section id="tab-expendables" class="tab-panel">
-        <div class="page-header">
-          <div>
-            <h1 class="page-title">Sarf stok</h1>
-            <p class="page-sub">Jelatin, difüzyon ve bant. Azalanlar sipariş listesine düşer.</p>
-          </div>
-          <div style="display:flex; gap:7px; flex-wrap:wrap;">
-            <button id="exportOrderListBtn" class="btn btn-primary btn-sm">Sipariş Listesi</button>
-            <button id="openAddExpBtn" class="btn btn-soft btn-sm">+ Sarf Ekle</button>
-          </div>
-        </div>
-
-        <div id="lowStockBanner" class="exp-low-strip" style="display:none;"></div>
-
-        <!-- Hızlı Sarf Ekleme (Varsayılan Gizli — "+ Sarf Ekle"ye basınca açılır) -->
-        <div id="expQuickAddCard" class="section-card quick-list-card collapsible-box">
-          <form id="expQuickAddForm" class="quick-add-row">
-            <input id="expQuickNameInput" class="input" autocomplete="off" placeholder="Sarf adı yaz (ör. Siyah Gaffer, 216, CTO, C-47)..." required />
-            <input id="expQuickQtyInput" class="input mono" type="number" min="0.5" max="200" step="0.5" value="1" aria-label="Miktar" />
-            <button type="submit" class="btn btn-primary">+ Ekle</button>
-          </form>
-          <div id="expQuickChips" class="quick-strip-scroll" aria-label="Hızlı sarf ekle"></div>
-          <div style="display:flex; justify-content:flex-end;">
-            <button type="button" id="openExpModalInnerBtn" class="btn btn-soft btn-sm">Detaylı Ekle (Kategori / Alt Sınır)</button>
-          </div>
-        </div>
-
-        <div class="section-card truck-list-card">
-          <div id="expCategoryPills" class="chip-row" style="margin-bottom:8px;"></div>
-          <div id="expendablesList"></div>
-        </div>
-      </section>
-
-      <!-- =========================================================
-           TAB 5: CANLI AR KAMERA GÜNEŞ TAKİBİ & BULUT SAYACI
-           ========================================================= -->
-      <section id="tab-solar" class="tab-panel">
-        <div class="page-header solar-page-header">
-          <div>
-            <h1 class="page-title">Güneş &amp; Bulut</h1>
-            <p class="page-sub">Kamerayı gökyüzüne tut: güneşin saatlik gidiş yönü, doğuş/batış ve bulut sayacı.</p>
-          </div>
-          <div style="display:flex; gap:6px; align-items:center;">
-            <button id="solarGpsBtn" class="btn btn-soft btn-sm">GPS</button>
-            <button id="exportSolarReportBtn" class="btn btn-soft btn-sm">Rapor</button>
-          </div>
-        </div>
-
-        <div class="segmented solar-subtab-bar">
-          <button class="seg-btn active" data-solar-subtab="camera">Canlı Kamera</button>
-          <button class="seg-btn" data-solar-subtab="cloud">Bulut</button>
-          <button class="seg-btn" data-solar-subtab="plan">Saat &amp; Cephe</button>
-        </div>
-
-        <!-- Kompakt Konum & Tarih Şeridi -->
-        <div class="solar-controls-bar">
-          <select id="solarCitySelect" class="select" aria-label="Şehir Seç"></select>
-          <input id="solarDateInput" class="input mono" type="date" aria-label="Tarih" />
-          <button id="solarNowBtn" class="btn btn-soft" style="height:37px;">Şimdi</button>
-        </div>
-
-        <!-- ALT SEKME 1: CANLI AR KAMERA GÜNEŞ YOLU (VARSAYILAN) -->
-        <div id="solar-subtab-camera">
+        <!-- =========================================================
+             GÖRÜNÜM 2: CANLI AR KAMERA GÜNEŞ YOLU
+             ========================================================= -->
+        <section id="solar-subtab-camera" class="view-panel" style="display:none;">
           <div id="solarArStage" class="ar-stage">
             <video id="solarArVideo" class="ar-video" autoplay playsinline muted></video>
             <canvas id="solarArCanvas" class="ar-canvas"></canvas>
 
-            <!-- Üst HUD: Tek Kompakt Bilgi Hapı + Hizala / Tam Ekran -->
             <div class="ar-hud-top">
-              <div class="ar-hud-left">
-                <span id="solarArModePill" style="display:none;">ÖNİZLEME</span>
-                <span id="solarArAimReadout" class="ar-pill mono">Bakış: 180° G · Güneş: 29°</span>
+              <div class="ar-hud-group">
+                <span id="solarArModePill" class="ar-mode-pill mono">ÖNİZLEME</span>
+                <span id="solarArAimReadout" class="ar-pill mono">Bakış 180° G · Güneş 29°</span>
               </div>
-              <div class="ar-hud-right">
-                <button type="button" id="solarArCalibrateBtn" class="ar-hud-btn" title="Ortadaki artıyı gerçek güneşe tutup bas">Hizala</button>
-                <button type="button" id="solarArFullscreenBtn" class="ar-hud-btn" title="Tam ekran kamera">Tam Ekran</button>
+              <div class="ar-hud-group">
+                <button type="button" id="solarArCalibrateBtn" class="ar-hud-btn" title="Ortadaki nişangahı güneşe tutup hizalayın">Hizala</button>
+                <button type="button" id="solarArFullscreenBtn" class="ar-hud-btn">Tam Ekran</button>
               </div>
             </div>
 
-            <!-- Tam Ekranda Görünür Saat Kaydırıcı + 2 Sade Buton -->
             <div class="ar-hud-bottom">
               <div class="ar-fs-timebar">
-                <span id="solarArFsTime" class="mono" style="font-weight:700; font-size:13px; color:#f5b71a;">12:00</span>
-                <input id="solarArFsSlider" class="solar-slider" type="range" min="300" max="1320" step="5" value="720" aria-label="Tam ekran saat kaydırıcı" />
+                <span id="solarArFsTime" class="mono ar-fs-clock">12:00</span>
+                <input id="solarArFsSlider" class="range-input" type="range" min="240" max="1320" step="5" value="720" aria-label="Tam ekran saat" />
                 <button type="button" id="solarArFsNowBtn" class="ar-hud-btn">Şimdi</button>
               </div>
 
               <div class="ar-action-bar">
-                <button type="button" id="solarArCameraBtn" class="btn btn-primary btn-sm">📷 Canlı Kamerayı Aç</button>
-                <button type="button" id="solarArAimSunBtn" class="ar-hud-btn">Güneşe Odakla</button>
+                <button type="button" id="solarArCameraBtn" class="btn btn-primary btn-sm">Kamerayı Aç</button>
+                <button type="button" id="solarArCaptureRoofBtn" class="ar-hud-btn" title="Nişangahı bina çatısına tutup engel açısını kaydet">Çatı Açısı Ölç</button>
+                <button type="button" id="solarArAimSunBtn" class="ar-hud-btn">Güneşe Çevir</button>
               </div>
             </div>
           </div>
 
-          <!-- Kamera Altı Canlı Bulut & Tek Dokunuş Sayacı -->
-          <div id="solarCameraCloudBar" class="solar-cam-cloud-bar"></div>
+          <div class="panel ar-scrubber-bar">
+            <span id="solarArInlineTime" class="mono ar-inline-clock">12:00</span>
+            <input id="solarArInlineSlider" class="range-input" type="range" min="240" max="1320" step="5" value="720" aria-label="AR saat kaydırıcı" />
+          </div>
 
-          <!-- Kamera Altı Kompakt Saat & Özet Kartı (Tek Bakışta) -->
-          <div class="section-card solar-bottom-card">
-            <div class="section-head" style="margin-bottom:6px; gap:6px;">
-              <div style="display:flex; align-items:center; gap:7px; flex-wrap:wrap;">
-                <span id="solarSelectedTime" class="mono" style="font-size:18px; font-weight:700;">12:00</span>
-                <span id="solarPhaseBadge" class="status-pill">Gün Işığı</span>
-                <span id="solarNextCountdown" class="mono" style="font-size:11px; color:var(--text-muted);"></span>
-              </div>
-              <div class="solar-time-actions">
-                <div class="solar-shift-group">
-                  <button type="button" class="len-chip mono" data-solar-shift="-30">−30dk</button>
-                  <button type="button" class="len-chip mono" data-solar-shift="30">+30dk</button>
-                  <button type="button" class="len-chip mono" data-solar-shift="60">+1sa</button>
+          <div id="solarCameraCloudBar" class="cam-cloud-bar"></div>
+        </section>
+
+        <!-- =========================================================
+             GÖRÜNÜM 3: BULUT GİRİŞ / ÇIKIŞ SAYACI & RÜZGAR
+             ========================================================= -->
+        <section id="solar-subtab-cloud" class="view-panel" style="display:none;">
+          <div class="planning-grid">
+            <article class="panel">
+              <div class="panel-head">
+                <div>
+                  <h2 class="panel-title">Bulut Giriş / Çıkış Sayacı</h2>
+                  <p class="panel-sub">Güneşin bulut arkasında kalma ve çıkış geri sayımı</p>
                 </div>
-                <button type="button" id="solarPlayDayBtn" class="btn btn-soft btn-sm solar-play-btn">▶ Oynat</button>
-              </div>
-            </div>
-
-            <div class="solar-slider-wrap" style="margin-top:0; padding:7px 10px;">
-              <input id="solarTimeSlider" class="solar-slider" type="range" min="300" max="1320" step="5" value="720" />
-              <div id="solarQuickTimeChips" class="solar-quick-4col" style="margin-top:6px; margin-bottom:0;"></div>
-            </div>
-
-            <div id="solarLiveMetrics" class="solar-metrics-grid"></div>
-            <div id="solarSetTip" style="display:none;"></div>
-          </div>
-        </div>
-
-        <!-- ALT SEKME 2: BULUT GİRİŞ / ÇIKIŞ GERİ SAYIMI -->
-        <div id="solar-subtab-cloud" style="display:none;">
-          <div class="solar-main-grid">
-            <div class="section-card" style="margin-bottom:0;">
-              <div class="section-head" style="margin-bottom:10px;">
-                <h2 class="section-title">Bulut Giriş / Çıkış Geri Sayımı</h2>
-                <span class="tag mono">Yarı Yol Kuralı</span>
+                <span class="meta-badge mono">Yarı Yol Kuralı</span>
               </div>
               <div id="cloudTimerBody"></div>
-            </div>
+            </article>
 
-            <div class="section-card" style="margin-bottom:0;">
-              <div class="section-head" style="margin-bottom:10px;">
-                <h2 class="section-title">Canlı Bulut &amp; Rüzgar (850hPa)</h2>
-                <button id="solarRefreshWeatherBtn" class="btn btn-soft btn-sm">Güncelle</button>
+            <article class="panel">
+              <div class="panel-head">
+                <div>
+                  <h2 class="panel-title">Canlı Bulut &amp; Rüzgar (850hPa)</h2>
+                  <p class="panel-sub">Alçak/orta/yüksek bulut katmanları ve sürüklenme yönü</p>
+                </div>
+                <button type="button" id="solarRefreshWeatherBtn" class="btn btn-soft btn-xs">Güncelle</button>
               </div>
               <div id="cloudWeatherBody"></div>
-            </div>
+            </article>
           </div>
-        </div>
+        </section>
 
-        <!-- ALT SEKME 3: GÜN IŞIĞI TAKVİMİ, PENCERE CEPHE & 2D PUSULA -->
-        <div id="solar-subtab-plan" style="display:none;">
-          <div class="section-card">
-            <div class="section-head" style="margin-bottom:10px;">
-              <h2 class="section-title">Gün Işığı Takvimi</h2>
-              <span style="font-size:11.5px; color:var(--text-dim);">Saatlere tıklayıp kamerayı o ana alabilirsin</span>
-            </div>
-            <div id="solarTimelineGrid" class="solar-timeline-grid"></div>
-          </div>
-
-          <div class="solar-main-grid">
-            <div class="section-card" style="margin-bottom:0;">
-              <div class="section-head" style="margin-bottom:10px;">
-                <h2 class="section-title">Pencere / Cephe Direkt Güneş</h2>
-                <span style="font-size:11.5px; color:var(--text-dim);">Mekan cephesini seç</span>
-              </div>
-              <div id="windowDirButtons" class="brand-grid"></div>
-              <div id="windowSunSummary" class="cap-banner" style="margin-top:8px;"></div>
-            </div>
-
-            <div class="section-card" style="margin-bottom:0;">
-              <div class="section-head" style="margin-bottom:10px;">
-                <h2 class="section-title">2D Kuşbakışı Pusula</h2>
-                <button id="solarCompassLockBtn" class="btn btn-soft btn-sm">Canlı Pusula</button>
-              </div>
-              <div id="solarCompassWrap" class="solar-compass-wrap"></div>
-            </div>
-          </div>
-        </div>
-      </section>
       </div>
     </main>
 
-    <!-- ==================== MOBILE BOTTOM NAV ==================== -->
-    <nav class="bottom-nav" aria-label="Alt Menü">
-      <button class="bnav-btn active" data-tab="calc">
-        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z"/></svg>
-        <span>Hat Yükü</span>
+    <!-- ==================== MOBILE BOTTOM NAV (3 ODAKLI GÖRÜNÜM) ==================== -->
+    <nav class="mobile-bottom-nav" aria-label="Güneş Görünümleri">
+      <button type="button" class="mnav-btn active" data-solar-subtab="compass">
+        <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75">
+          <circle cx="12" cy="12" r="9"/>
+          <polygon points="16.24 7.76 14.12 14.12 7.76 16.24 9.88 9.88 16.24 7.76"/>
+        </svg>
+        <span>Pusula &amp; Saat</span>
       </button>
-      <button class="bnav-btn" data-tab="catalog">
-        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="10" r="5"/><path d="M9 18h6M10 21h4M12 15v3"/></svg>
-        <span>Lambalar</span>
+      <button type="button" class="mnav-btn" data-solar-subtab="camera">
+        <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75">
+          <path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/>
+          <circle cx="12" cy="13" r="4"/>
+        </svg>
+        <span>Canlı AR</span>
       </button>
-      <button class="bnav-btn" data-tab="solar">
-        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>
-        <span>Güneş</span>
-      </button>
-      <button class="bnav-btn" data-tab="truck">
-        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="1" y="4" width="15" height="12" rx="2"/><path d="M16 8h4l3 4v4h-7V8z"/><circle cx="6" cy="18" r="2"/><circle cx="18" cy="18" r="2"/></svg>
-        <span>Kamyon</span>
-        <span id="mobileTruckBadge" class="bnav-badge" style="display:none;">0</span>
-      </button>
-      <button class="bnav-btn" data-tab="expendables">
-        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/><polyline points="3.27 6.96 12 12.01 20.73 6.96"/><line x1="12" y1="22.08" x2="12" y2="12"/></svg>
-        <span>Sarf</span>
-        <span id="mobileExpBadge" class="bnav-badge" style="display:none;">0</span>
+      <button type="button" class="mnav-btn" data-solar-subtab="cloud">
+        <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75">
+          <path d="M18 10h-1.26A8 8 0 1 0 9 20h9a5 5 0 0 0 0-10z"/>
+        </svg>
+        <span>Bulut Sayacı</span>
       </button>
     </nav>
-
-    <!-- Eski yüzen buton gizlendi (Üst bardaki ⚡ Hızlı Not hiçbir satırın üzerini kapatmaz) -->
-    <button type="button" id="fabQuickCaptureBtn" class="fab-quick-note" style="display:none;" aria-hidden="true"></button>
   </div>
 
-  <!-- ==================== MODAL: HIZLI SET NOTU & ÇOKLU EKİBE VERME / GERİ ALMA ==================== -->
-  <div id="quickCaptureModal" class="modal-backdrop">
-    <div class="modal qc-modal" style="max-width:520px;">
-      <div class="section-head" style="margin-bottom:8px;">
-        <div>
-          <h3 class="section-title" style="font-size:15.5px; color:#fbbf24;">⚡ Hızlı Set Notu (Ver veya Geri Al)</h3>
-          <div style="font-size:11.5px; color:var(--text-muted);">Tek cümle yaz/söyle veya dokunarak seç — kaydettiğin an işine dönersin.</div>
-        </div>
-        <button class="icon-pill-btn" data-close-modal="quickCaptureModal">✕</button>
-      </div>
-
-      <div class="modal-form" style="gap:8px;">
-        <!-- 0. Dışarıda Olanlar (Varsa 1 Tıkla Geri Al!) -->
-        <div id="qcActiveLoansStrip" class="qc-active-loans-box" style="display:none;"></div>
-
-        <!-- 1. Tek Cümle veya Sesle Yaz -->
-        <div class="distro-step-box step-box-smart">
-          <div class="distro-step-head">
-            <span class="distro-step-label">1. TEK CÜMLE YAZ VEYA 🎙️ SESLE SÖYLE</span>
-            <button type="button" id="qcClearDraftBtn" class="distro-note-toggle">Temizle</button>
-          </div>
-          <div class="qc-sentence-row">
-            <input id="qcSentenceInput" class="input" autocomplete="off" placeholder="Ör: prodüksiyon yemek için 1000 lik mizar türk kablo ve a100 ayak" />
-            <button type="button" id="qcVoiceBtn" class="btn btn-soft qc-mic-btn" title="Mikrofonla Söyle">🎙️</button>
-          </div>
-          <div class="qc-examples-row">
-            <span style="font-size:10.5px; color:var(--text-dim);">Örnek:</span>
-            <button type="button" class="qc-example-chip" data-qc-sample="prodüksiyon yemek için 1000 lik mizar türk kablo ve a100 ayak">Prodüksiyon: Mizar + Türk + A100</button>
-            <button type="button" class="qc-example-chip" data-qc-sample="kamera 2 türk kablo 2 16a kablo">Kamera: 2 Türk + 2 16A</button>
-          </div>
-        </div>
-
-        <!-- 2. Veya Dokunarak Çoklu Seç (Ekip + Malzemeler) -->
-        <div class="distro-step-box">
-          <div class="distro-step-head">
-            <span class="distro-step-label">2. VEYA DOKUNARAK SEPETE EKLE</span>
-            <input id="qcManualNoteInput" class="input qc-mini-note" placeholder="Not (ör. yemek için)..." />
-          </div>
-          <div id="qcDeptGrid" class="distro-dept-grid"></div>
-          <div id="qcItemsGrid" class="qc-items-multi-grid"></div>
-        </div>
-
-        <!-- 3. Canlı Algılanan / Seçilen Sepet & Tek Tıkla Kaydet -->
-        <div id="qcPreviewBox" class="qc-preview-box"></div>
-
-        <button type="button" id="qcCommitBtn" class="btn btn-safe" style="width:100%; height:42px; font-size:14px; font-weight:800;">
-          ✓ Kaydet ve İşe Dön
-        </button>
-      </div>
-    </div>
-  </div>
-
-  <!-- ==================== MODAL: LAMBA GÖRSEL ÖNİZLEME (LIGHTBOX) ==================== -->
-  <div id="lampLightboxModal" class="modal-backdrop">
-    <div class="modal" style="max-width:440px;">
-      <div class="section-head" style="margin-bottom:10px;">
-        <div>
-          <span id="lbBrandTag" class="tag tag-brand">ARRI</span>
-          <span id="lbTypeTag" class="tag" style="margin-left:4px;">HMI</span>
-          <h3 id="lbTitle" class="section-title" style="margin-top:4px; font-size:17px;">M18</h3>
-        </div>
-        <button class="icon-pill-btn" data-close-modal="lampLightboxModal">✕</button>
-      </div>
-      <div class="lightbox-stage">
-        <img id="lbImage" class="lightbox-img" src="./assets/lamps/arri-hmi.jpg" alt="Lamba görseli" />
-      </div>
-      <div id="lbSpecs" class="lightbox-specs mono"></div>
-      <p id="lbNote" style="font-size:12.5px; color:var(--text-muted); margin:0 0 14px;"></p>
-      <div style="display:flex; gap:8px;">
-        <button id="lbAddLoadBtn" class="btn btn-primary" style="flex:1;">Hata Ekle</button>
-        <button id="lbAddTruckBtn" class="btn btn-soft" style="flex:1;">Kamyona Ekle</button>
-      </div>
-    </div>
-  </div>
-
-  <!-- ==================== MODAL: ÖZEL LAMBA EKLE ==================== -->
-  <div id="customLampModal" class="modal-backdrop">
-    <div class="modal">
-      <div class="section-head">
-        <h3 class="section-title">Özel Lamba Ekle</h3>
-        <button class="icon-pill-btn" data-close-modal="customLampModal">✕</button>
-      </div>
-      <form id="customLampForm" class="modal-form">
-        <div style="display:grid; grid-template-columns:1fr 1fr; gap:8px;">
-          <div>
-            <label class="field-label">Marka</label>
-            <input name="brand" class="input" required placeholder="Ör. ARRI, Godox, Kino Flo" />
-          </div>
-          <div>
-            <label class="field-label">Tip</label>
-            <select name="type" class="select">
-              <option value="LED COB">LED COB</option>
-              <option value="LED Panel">LED Panel</option>
-              <option value="LED Tüp">LED Tüp</option>
-              <option value="HMI">HMI</option>
-              <option value="Tungsten">Tungsten</option>
-            </select>
-          </div>
-        </div>
-        <div>
-          <label class="field-label">Model Adı</label>
-          <input name="model" class="input" required placeholder="Ör. M8 / Forza 500B / SkyPanel S30" />
-        </div>
-        <div style="display:grid; grid-template-columns:1fr 1fr 1fr; gap:8px;">
-          <div>
-            <label class="field-label">Güç (Watt)</label>
-            <input name="watts" class="input mono" type="number" min="10" max="25000" required placeholder="1200" />
-          </div>
-          <div>
-            <label class="field-label">Power Factor</label>
-            <input name="pf" class="input mono" type="number" min="0.5" max="1" step="0.01" value="0.95" />
-          </div>
-          <div>
-            <label class="field-label">Min Soket</label>
-            <select name="minSocketAmps" class="select mono">
-              <option value="16">16A</option>
-              <option value="32">32A</option>
-              <option value="63">63A</option>
-              <option value="125">125A</option>
-            </select>
-          </div>
-        </div>
-        <div>
-          <label class="field-label">Lamba Fotoğrafı (Opsiyonel — boşsa otomatik görsel atanır)</label>
-          <input id="customLampPhotoInput" type="file" accept="image/*" class="input" style="padding:6px 10px;" />
-        </div>
-        <div>
-          <label class="field-label">Set Notu (Opsiyonel)</label>
-          <input name="notes" class="input" placeholder="Ör. Balastla 9.5A / 2.0 kW çeker" />
-        </div>
-        <button type="submit" class="btn btn-primary">Kaydet ve Kataloğa Ekle</button>
-      </form>
-    </div>
-  </div>
-
-  <!-- ==================== MODAL: KAMYONA EKİPMAN EKLE ==================== -->
-  <div id="addTruckItemModal" class="modal-backdrop">
-    <div class="modal">
-      <div class="section-head">
-        <h3 class="section-title">Kamyona Ekipman Ekle</h3>
-        <button class="icon-pill-btn" data-close-modal="addTruckItemModal">✕</button>
-      </div>
-      <form id="addTruckItemForm" class="modal-form">
-        <div>
-          <label class="field-label">Kategori</label>
-          <select name="category" id="truckItemCategorySelect" class="select">
-            <option value="Lamba">Lamba</option>
-            <option value="Ayak">Ayak</option>
-            <option value="Aksesuar">Aksesuar</option>
-            <option value="Kablo + Pano">Kablo + Pano</option>
-            <option value="Grip & Çerçeve">Grip &amp; Çerçeve</option>
-          </select>
-        </div>
-        <div id="truckPresetLampWrap">
-          <label class="field-label">Katalogdan Hızlı Seç (Opsiyonel)</label>
-          <select id="truckPresetLampSelect" class="select"></select>
-        </div>
-        <div>
-          <label class="field-label">Ekipman Adı</label>
-          <input name="name" id="truckItemNameInput" class="input" required placeholder="Ör. 32A Trifaze Kablo (25m) veya C-Stand" />
-        </div>
-        <div>
-          <label class="field-label">Adet</label>
-          <input name="qty" class="input mono" type="number" min="1" max="500" value="1" required />
-        </div>
-        <button type="submit" class="btn btn-primary">Kamyon Listesine Ekle</button>
-      </form>
-    </div>
-  </div>
-
-  <!-- ==================== MODAL: SARF MALZEME EKLE ==================== -->
-  <div id="addExpModal" class="modal-backdrop">
-    <div class="modal">
-      <div class="section-head">
-        <h3 class="section-title">Yeni Sarf Malzeme Ekle</h3>
-        <button class="icon-pill-btn" data-close-modal="addExpModal">✕</button>
-      </div>
-      <form id="addExpForm" class="modal-form">
-        <div>
-          <label class="field-label">Malzeme Adı</label>
-          <input name="name" class="input" required placeholder="Ör. 1/4 Grid Cloth veya Beyaz Gaffer" />
-        </div>
-        <div style="display:grid; grid-template-columns:1fr 1fr; gap:8px;">
-          <div>
-            <label class="field-label">Kategori</label>
-            <select name="category" class="select">
-              <option value="Bant">Bant</option>
-              <option value="Difüzyon">Difüzyon</option>
-              <option value="Renk Jelatini">Renk Jelatini</option>
-              <option value="Kontrol">Kontrol</option>
-              <option value="Aksesuar">Aksesuar</option>
-              <option value="Güvenlik">Güvenlik</option>
-            </select>
-          </div>
-          <div>
-            <label class="field-label">Birim</label>
-            <select name="unit" class="select">
-              <option value="Rulo">Rulo</option>
-              <option value="Metre">Metre</option>
-              <option value="Adet">Adet</option>
-              <option value="Paket">Paket</option>
-            </select>
-          </div>
-        </div>
-        <div style="display:grid; grid-template-columns:1fr 1fr; gap:8px;">
-          <div>
-            <label class="field-label">Mevcut Stok</label>
-            <input name="qty" class="input mono" type="number" min="0" step="0.5" value="2" required />
-          </div>
-          <div>
-            <label class="field-label">Kritik Alt Sınır</label>
-            <input name="minQty" class="input mono" type="number" min="0" step="0.5" value="1" required />
-          </div>
-        </div>
-        <button type="submit" class="btn btn-primary">Sarf Listesine Ekle</button>
-      </form>
-    </div>
-  </div>
-
-  <!-- ==================== MODAL: WHATSAPP LİSTE YAPIŞTIR / İÇE AKTAR ==================== -->
-  <div id="pasteTruckListModal" class="modal-backdrop">
-    <div class="modal" style="max-width:520px;">
-      <div class="section-head">
-        <h3 class="section-title">WhatsApp Listesi Yapıştır</h3>
-        <button class="icon-pill-btn" data-close-modal="pasteTruckListModal">✕</button>
-      </div>
-      <div class="modal-form">
-        <div style="font-size:12px; color:var(--text-muted);">
-          Setten gelen ham malzeme listesini yapıştırın; adetler, kategoriler (Ayak, Aksesuar, Kablo + Pano), eksik (teslim edilmedi) ve hasar notları otomatik ayrıştırılır.
-        </div>
-        <div>
-          <label class="field-label" for="pasteListTextarea">Malzeme Listesi Metni</label>
-          <textarea id="pasteListTextarea" class="input" rows="8" style="height:auto; padding:10px 12px; font-size:12.5px; line-height:1.45;" placeholder="Ör:&#10;3 x Xt 52 + 3 x Balon&#10;Ayak Listesi&#10;16 x Uzun Cstand&#10;20 x 32 A Kablo..."></textarea>
-        </div>
-        <div>
-          <label class="field-label" for="pasteListModeSelect">Aktarım Şekli</label>
-          <select id="pasteListModeSelect" class="select">
-            <option value="replace">Mevcut listeyi silip yeni liste yap</option>
-            <option value="append">Mevcut listenin üzerine ekle</option>
-          </select>
-        </div>
-        <div style="display:flex; gap:8px; flex-wrap:wrap;">
-          <button type="button" id="applyPasteListBtn" class="btn btn-primary" style="flex:1;">Listeyi Çözümle ve Aktar</button>
-          <button type="button" id="loadEnfesPresetBtn" class="btn btn-soft">Enfes Bir Akşam Listesini Yükle</button>
-        </div>
-      </div>
-    </div>
-  </div>
-
-  <!-- ==================== MODAL: RAPOR ÖNİZLEME ==================== -->
+  <!-- ==================== RAPOR MODALI ==================== -->
   <div id="reportModal" class="modal-backdrop">
     <div class="modal">
-      <div class="section-head">
-        <h3 id="reportModalTitle" class="section-title">Rapor</h3>
-        <button class="icon-pill-btn" data-close-modal="reportModal">✕</button>
+      <div class="panel-head" style="margin-bottom:12px;">
+        <h3 id="reportModalTitle" class="panel-title">Güneş &amp; Doğal Işık Planı</h3>
+        <button type="button" class="btn btn-ghost btn-xs" data-close-modal="reportModal" aria-label="Kapat">×</button>
       </div>
       <pre id="reportPreviewText" class="report-preview mono"></pre>
-      <div style="display:flex; gap:8px; margin-top:12px; flex-wrap:wrap;">
-        <button id="shareWhatsappBtn" class="btn btn-safe" style="flex:1;">WhatsApp Gönder</button>
-        <button id="copyReportBtn" class="btn btn-primary" style="flex:1;">Kopyala</button>
-        <button id="printReportBtn" class="btn btn-soft">PDF / Yazdır</button>
+      <div class="modal-actions">
+        <button type="button" id="shareWhatsappBtn" class="btn btn-safe" style="flex:1;">WhatsApp</button>
+        <button type="button" id="copyReportBtn" class="btn btn-primary" style="flex:1;">Kopyala</button>
+        <button type="button" id="printReportBtn" class="btn btn-soft">PDF / Yazdır</button>
       </div>
     </div>
   </div>
 
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
-  <script src="./js/data-cables.js?v=27"></script>
-  <script src="./js/data-fixtures.js?v=27"></script>
-  <script src="./js/data-templates.js?v=27"></script>
-  <script src="./js/calc.js?v=27"></script>
-  <script src="./js/solar.js?v=27"></script>
-  <script src="./js/solar-ui.js?v=27"></script>
-  <script src="./js/distro-ui.js?v=27"></script>
-  <script src="./js/app.js?v=27"></script>
+  <script src="./js/solar.js?v=29"></script>
+  <script src="./js/solar-ui.js?v=29"></script>
 </body>
 </html>
