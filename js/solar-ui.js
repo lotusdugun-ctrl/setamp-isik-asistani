@@ -133,8 +133,7 @@
     isInstalled: false,
     cameraStream: null,
     absSensor: null,
-    absSensorDeviceFrame: false,
-    lastSensorMat: null,
+    lastSensorQuat: null,
     sensorListenersAttached: false,
     sensorActive: false,
     sensorSource: 'manual', // 'absolute-sensor' | 'absolute-event' | 'relative' | 'manual'
@@ -364,18 +363,30 @@
     }
     return typeof window.orientation === 'number' ? window.orientation : 0;
   }
-  function matrixBasis(mat, offsetDeg, useDeviceFrame = false) {
-    const xDev = { e: mat[0], n: mat[1], u: mat[2] };
-    const yDev = { e: mat[4], n: mat[5], u: mat[6] };
-    let f = { e: -mat[8], n: -mat[9], u: -mat[10] };
-    let r = xDev;
-    let u = yDev;
-    if (useDeviceFrame) {
-      const th = getScreenAngle() * DEG;
-      const ct = Math.cos(th), st = Math.sin(th);
-      r = { e: ct * xDev.e - st * yDev.e, n: ct * xDev.n - st * yDev.n, u: ct * xDev.u - st * yDev.u };
-      u = { e: st * xDev.e + ct * yDev.e, n: st * xDev.n + ct * yDev.n, u: st * xDev.u + ct * yDev.u };
-    }
+  function quatBasis(q, offsetDeg) {
+    const x = q[0], y = q[1], z = q[2], w = q[3];
+    // W3C Orientation Sensor birim kuaterniyonu [x, y, z, w]: v_earth = q * v_device * q^-1 (ENU: e=Doğu, n=Kuzey, u=Yukarı)
+    const xDev = {
+      e: 1 - 2 * (y * y + z * z),
+      n: 2 * (x * y + z * w),
+      u: 2 * (x * z - y * w)
+    };
+    const yDev = {
+      e: 2 * (x * y - z * w),
+      n: 1 - 2 * (x * x + z * z),
+      u: 2 * (y * z + x * w)
+    };
+    let f = {
+      e: -(2 * (x * z + y * w)),
+      n: -(2 * (y * z - x * w)),
+      u: -(1 - 2 * (x * x + y * y))
+    };
+
+    const th = getScreenAngle() * DEG;
+    const ct = Math.cos(th), st = Math.sin(th);
+    let r = { e: ct * xDev.e - st * yDev.e, n: ct * xDev.n - st * yDev.n, u: ct * xDev.u - st * yDev.u };
+    let u = { e: st * xDev.e + ct * yDev.e, n: st * xDev.n + ct * yDev.n, u: st * xDev.u + ct * yDev.u };
+
     const yawFix = offsetDeg || 0;
     if (Math.abs(yawFix) > 0.01) {
       f = rotateCW(f, yawFix);
@@ -425,8 +436,8 @@
     return { f, r, u };
   }
   function reapplyHeadingOffset() {
-    if (live.sensorSource === 'absolute-sensor' && live.lastSensorMat) {
-      live.targetBasis = matrixBasis(live.lastSensorMat, live.headingOffsetDeg, live.absSensorDeviceFrame);
+    if (live.sensorSource === 'absolute-sensor' && live.lastSensorQuat) {
+      live.targetBasis = quatBasis(live.lastSensorQuat, live.headingOffsetDeg);
     } else if (live.lastOrientation) {
       const o = live.lastOrientation;
       live.targetBasis = sensorBasis(o.alpha, o.beta, o.gamma, o.wk, live.headingOffsetDeg);
@@ -496,7 +507,6 @@
   }
 
   // ==================== SENSÖR & AR KAMERA ====================
-  const sensorMatBuf = new Float32Array(16);
 
   function isLiveSensorTracking() {
     return Boolean(live.sensorActive && live.sensorReceived);
@@ -546,31 +556,23 @@
   function startAbsoluteSensor() {
     if (live.absSensor || typeof window.AbsoluteOrientationSensor !== 'function') return;
     let sensor = null;
-    let deviceFrame = false;
     try {
-      sensor = new window.AbsoluteOrientationSensor({ frequency: 60, referenceFrame: 'screen' });
+      // referenceFrame: 'device' + doğrudan quaternion [x,y,z,w] ile tüm tarayıcılarda kesin ENU eksen eşleşmesi
+      sensor = new window.AbsoluteOrientationSensor({ frequency: 60, referenceFrame: 'device' });
     } catch (_) {
-      try {
-        sensor = new window.AbsoluteOrientationSensor({ frequency: 60, referenceFrame: 'device' });
-        deviceFrame = true;
-      } catch (__) {
-        return;
-      }
+      return;
     }
 
     sensor.addEventListener('reading', () => {
-      if (!sensor.quaternion) return;
-      try {
-        sensor.populateMatrix(sensorMatBuf);
-      } catch (_) {
-        return;
-      }
-      if (Math.hypot(sensorMatBuf[8], sensorMatBuf[9], sensorMatBuf[10]) < 0.1) return;
+      const q = sensor.quaternion;
+      if (!q || q.length < 4) return;
+      const qNorm = Math.hypot(q[0], q[1], q[2], q[3]);
+      if (qNorm < 0.5) return;
+      const qUnit = [q[0] / qNorm, q[1] / qNorm, q[2] / qNorm, q[3] / qNorm];
 
-      live.absSensorDeviceFrame = deviceFrame;
-      live.lastSensorMat = Float32Array.from(sensorMatBuf);
+      live.lastSensorQuat = qUnit;
       live.hasAbsoluteOrientation = true;
-      const basis = matrixBasis(sensorMatBuf, live.headingOffsetDeg, deviceFrame);
+      const basis = quatBasis(qUnit, live.headingOffsetDeg);
       if (live.sensorActive) {
         live.targetBasis = basis;
         markSensorDataReceived('absolute-sensor');
@@ -649,7 +651,7 @@
       }
       live.sensorSource = 'manual';
       live.hasAbsoluteOrientation = false;
-      live.lastSensorMat = null;
+      live.lastSensorQuat = null;
     }
   }
 
@@ -1024,13 +1026,15 @@
     const dEl = selPos.elevation - look.el;
     const projLen = Math.hypot(sx, sy);
     const dirAngle = projLen > 0.08 ? Math.atan2(-sy, sx) : (dAz >= 0 ? 0 : Math.PI);
-    const sunInFrame = Boolean(selScr && selScr.x >= 20 && selScr.x <= W - 20 && selScr.y >= 54 && selScr.y <= H - 88);
+    const safeTopY = live.fullscreen ? 82 : 48;
+    const safeBottomY = live.fullscreen ? H - 126 : H - 64;
+    const sunInFrame = Boolean(selScr && selScr.x >= 20 && selScr.x <= W - 20 && selScr.y >= safeTopY && selScr.y <= safeBottomY);
     const distToSunPx = sunInFrame ? Math.hypot(selScr.x - cx, selScr.y - cy) : Infinity;
     const sunLocked = Boolean(sunInFrame && angDistDeg <= 7.5 && selPos.elevation > -2);
     const showFinderRing = !sunLocked && (!sunInFrame || distToSunPx > 105);
     const sunPillX = sunInFrame ? Math.max(76, Math.min(W - 76, selScr.x)) : cx;
-    const sunPillOffsetY = sunInFrame && selScr.y < cy && selScr.y > 92 ? -24 : 24;
-    const sunPillY = sunInFrame ? Math.max(66, Math.min(H - 102, selScr.y + sunPillOffsetY)) : cy;
+    const sunPillOffsetY = sunInFrame && selScr.y < cy && selScr.y > safeTopY + 36 ? -24 : 24;
+    const sunPillY = sunInFrame ? Math.max(safeTopY + 12, Math.min(safeBottomY - 12, selScr.y + sunPillOffsetY)) : cy;
 
     ctx.clearRect(0, 0, W, H);
 
@@ -1102,7 +1106,7 @@
 
       const midObsAz = sState.obstacleMode === 'all' ? look.az : sState.obstacleAz;
       const obsLblPt = projectSky(skyVec(midObsAz, obsEl), basis, cx, cy, focal);
-      if (obsLblPt && obsLblPt.x > 40 && obsLblPt.x < W - 40 && obsLblPt.y > 46 && obsLblPt.y < H - 86) {
+      if (obsLblPt && obsLblPt.x > 40 && obsLblPt.x < W - 40 && obsLblPt.y > safeTopY && obsLblPt.y < safeBottomY) {
         let obsPillY = obsLblPt.y - 13;
         if (sunInFrame && Math.abs(obsLblPt.x - sunPillX) < 124 && Math.abs(obsPillY - sunPillY) < 30) {
           obsPillY = obsLblPt.y + 15;
@@ -1148,7 +1152,7 @@
     }
     for (const c of cardinals) {
       const pt = projectSky(skyVec(c.az, -3.5), basis, cx, cy, focal);
-      if (pt && pt.x > 16 && pt.x < W - 16 && pt.y > 40 && pt.y < H - 46) {
+      if (pt && pt.x > 20 && pt.x < W - 20 && pt.y > safeTopY && pt.y < safeBottomY) {
         drawPill(ctx, pt.x, pt.y, c.lbl, 'rgba(11, 12, 14, 0.80)', c.az === 0 ? '#dc4c46' : c.main ? '#f2f1ed' : '#9a9992', 'rgba(255,255,255,0.14)', c.main ? '700 10px ui-monospace, monospace' : '600 9px ui-monospace, monospace');
       }
     }
@@ -1197,7 +1201,7 @@
       if (hm.hour % 2 !== 0) continue;
       if (Math.abs(hm.minute - sState.minute) < 45) continue;
       const pt = projectSky(hm.vec, basis, cx, cy, focal);
-      if (!pt || pt.x < 24 || pt.x > W - 24 || pt.y < 42 || pt.y > H - 54) continue;
+      if (!pt || pt.x < 24 || pt.x > W - 24 || pt.y < safeTopY + 14 || pt.y > safeBottomY) continue;
       ctx.beginPath();
       ctx.arc(pt.x, pt.y, 3, 0, Math.PI * 2);
       ctx.fillStyle = '#0b0c0e';
@@ -1210,13 +1214,13 @@
 
     if (summary.sunriseAzimuth !== null) {
       const pr = projectSky(skyVec(summary.sunriseAzimuth, 1.5), basis, cx, cy, focal);
-      if (pr && pr.x > 30 && pr.x < W - 30 && pr.y > 42 && pr.y < H - 54) {
+      if (pr && pr.x > 34 && pr.x < W - 34 && pr.y > safeTopY + 14 && pr.y < safeBottomY) {
         drawPill(ctx, pr.x, pr.y - 14, `DOĞUŞ ${Solar.formatMinutes(summary.sunriseMin)}`, 'rgba(120, 68, 12, 0.90)', '#fef3c7', '#e5a93c', '700 9.5px ui-monospace, monospace');
       }
     }
     if (summary.sunsetAzimuth !== null) {
       const ps = projectSky(skyVec(summary.sunsetAzimuth, 1.5), basis, cx, cy, focal);
-      if (ps && ps.x > 30 && ps.x < W - 30 && ps.y > 42 && ps.y < H - 54) {
+      if (ps && ps.x > 34 && ps.x < W - 34 && ps.y > safeTopY + 14 && ps.y < safeBottomY) {
         drawPill(ctx, ps.x, ps.y - 14, `BATIŞ ${Solar.formatMinutes(summary.sunsetMin)}`, 'rgba(110, 26, 24, 0.90)', '#fee2e2', '#dc4c46', '700 9.5px ui-monospace, monospace');
       }
     }
@@ -3144,7 +3148,7 @@
     });
 
     if ('serviceWorker' in navigator && (location.protocol === 'http:' || location.protocol === 'https:')) {
-      navigator.serviceWorker.register('./sw.js?v=33').then((reg) => reg.update()).catch(() => {});
+      navigator.serviceWorker.register('./sw.js?v=34').then((reg) => reg.update()).catch(() => {});
     }
   });
 })();

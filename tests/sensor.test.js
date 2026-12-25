@@ -7,11 +7,27 @@ const rootDir = path.resolve(__dirname, '..');
 const solarSrc = fs.readFileSync(path.join(rootDir, 'js/solar.js'), 'utf8');
 const uiSrc = fs.readFileSync(path.join(rootDir, 'js/solar-ui.js'), 'utf8');
 
+const DEG = Math.PI / 180;
+
+// Resmi W3C Orientation Sensor §7.3 Euler -> Quaternion dönüşümü [x, y, z, w]
+function w3cEulerToQuat(alphaDeg, betaDeg, gammaDeg) {
+  const cZ = Math.cos(0.5 * alphaDeg * DEG), sZ = Math.sin(0.5 * alphaDeg * DEG);
+  const cX = Math.cos(0.5 * betaDeg * DEG), sX = Math.sin(0.5 * betaDeg * DEG);
+  const cY = Math.cos(0.5 * gammaDeg * DEG), sY = Math.sin(0.5 * gammaDeg * DEG);
+  return [
+    sX * cY * cZ - cX * sY * sZ,
+    cX * sY * cZ + sX * cY * sZ,
+    cX * cY * sZ + sX * sY * cZ,
+    cX * cY * cZ - sX * sY * sZ
+  ];
+}
+
 function createMockEnv(opts = {}) {
   const listeners = { window: {}, document: {} };
   const elements = new Map();
   const timers = [];
   const drawnTexts = [];
+  const drawnPills = [];
   let nextTimerId = 1;
 
   function makeEl(id) {
@@ -52,7 +68,10 @@ function createMockEnv(opts = {}) {
         save() {}, restore() {}, scale() {}, clearRect() {}, fillRect() {},
         beginPath() {}, moveTo() {}, lineTo() {}, arc() {}, stroke() {}, fill() {},
         closePath() {}, roundRect() {}, setLineDash() {}, translate() {}, rotate() {},
-        fillText(t) { drawnTexts.push(String(t)); },
+        fillText(t, x, y) {
+          drawnTexts.push(String(t));
+          drawnPills.push({ text: String(t), x, y });
+        },
         measureText: (t) => ({ width: String(t).length * 6 }),
         createLinearGradient: () => ({ addColorStop() {} })
       }),
@@ -86,7 +105,6 @@ function createMockEnv(opts = {}) {
     constructor(cfg) {
       this.cfg = cfg;
       this.quaternion = null;
-      this._mat = null;
       this._handlers = {};
       absSensorInstance = this;
     }
@@ -96,12 +114,8 @@ function createMockEnv(opts = {}) {
     }
     start() { this.started = true; }
     stop() { this.started = false; }
-    populateMatrix(buf) {
-      for (let i = 0; i < 16; i++) buf[i] = this._mat[i];
-    }
-    emitMatrix(mat) {
-      this.quaternion = [0, 0, 0, 1];
-      this._mat = mat;
+    emitQuat(q) {
+      this.quaternion = q;
       (this._handlers.reading || []).forEach((fn) => fn());
     }
   }
@@ -171,7 +185,6 @@ function createMockEnv(opts = {}) {
   vm.runInContext(solarSrc, ctx);
   vm.runInContext(uiSrc, ctx);
 
-  // Trigger DOMContentLoaded
   (listeners.document.DOMContentLoaded || []).forEach((fn) => fn());
 
   return {
@@ -183,73 +196,94 @@ function createMockEnv(opts = {}) {
     },
     drawFrame: () => {
       drawnTexts.length = 0;
+      drawnPills.length = 0;
       if (windowObj._lastRaf) windowObj._lastRaf();
-      return [...drawnTexts];
+      return { texts: [...drawnTexts], pills: [...drawnPills] };
     }
   };
 }
 
-// Column-major 4x4 matrix from device ENU right/up/out-of-screen vectors
-function colMat(r, u, zOut) {
-  return [
-    r[0], r[1], r[2], 0,
-    u[0], u[1], u[2], 0,
-    zOut[0], zOut[1], zOut[2], 0,
-    0, 0, 0, 1
-  ];
-}
-
 async function runTests() {
-  console.log('AR pusula, 3D yönelim matrisi ve platform izin testleri başlatılıyor...');
+  console.log('AR pusula, W3C quaternion eksen hizalaması ve platform izin testleri başlatılıyor...');
 
-  // 1. Android Samsung + AbsoluteOrientationSensor (even when requestPermission exists & rejects without gesture!)
+  // 1. Android Samsung + AbsoluteOrientationSensor: 4 ana yön + dikey/yatay ufuk kontrolü!
   {
-    const env = createMockEnv({ hasAbsoluteSensor: true, hasRequestPermission: true });
-    const sensor = env.getAbsSensor();
-    assert.ok(sensor && sensor.started, 'Android cihazda AbsoluteOrientationSensor dokunuşsuz başlamalı');
+    const poses = [
+      { label: 'Kuzey 0° (+0°)', a: 0, b: 90, g: 0, expect: 'PUSULA · 0° K (0°)', centerDir: 'K 0°' },
+      { label: 'Doğu 90° (+4°)', a: 270, b: 94, g: 0, expect: 'PUSULA · 90° D (4°)', centerDir: 'D 90°' },
+      { label: 'Güney 180° (+20°)', a: 180, b: 110, g: 0, expect: 'PUSULA · 180° G (20°)', centerDir: 'G 180°' },
+      { label: 'Batı 270° (+0°)', a: 90, b: 90, g: 0, expect: 'PUSULA · 270° B (0°)', centerDir: 'B 270°' }
+    ];
 
-    // Pose A: Upright portrait facing East (90°), tilted up +30°
-    // Forward f = (cos30, 0, sin30) => zOut = -f = (-cos30, 0, -sin30)
-    // Right r = (0, -1, 0) (South)
-    // Up u = (-sin30, 0, cos30)
-    const c30 = Math.cos(Math.PI / 6), s30 = Math.sin(Math.PI / 6);
-    sensor.emitMatrix(colMat([0, -1, 0], [-s30, 0, c30], [-c30, 0, -s30]));
-    env.flushTimers();
-    env.drawFrame();
+    for (const p of poses) {
+      const env = createMockEnv({ hasAbsoluteSensor: true, hasRequestPermission: true });
+      const sensor = env.getAbsSensor();
+      assert.ok(sensor && sensor.started, 'AbsoluteOrientationSensor otomatik başlamalı');
+      assert.strictEqual(sensor.cfg.referenceFrame, 'device', 'Tutarlı eksen için referenceFrame device olmalı');
 
-    const aimTxt = env.getEl('solarArAimReadout').textContent;
-    assert.ok(aimTxt.startsWith('PUSULA · 90° D (30°)'), `Doğu +30° okunmalı, gelen: ${aimTxt}`);
-    assert.strictEqual(env.getEl('solarArSensorBtn').style.display, 'none', 'Android sensör akarken Pusula İzni gizli olmalı');
-    assert.strictEqual(env.getEl('solarArAimSunBtn').textContent, 'Güneşi Bul', 'Canlı pusulada buton Güneşi Bul olmalı');
+      sensor.emitQuat(w3cEulerToQuat(p.a, p.b, p.g));
+      env.flushTimers();
+      const { pills } = env.drawFrame();
 
-    // Pose B: Lying flat face-up on desk (top pointing North) => rear camera looks straight down (-90°)
-    sensor.emitMatrix(colMat([1, 0, 0], [0, 1, 0], [0, 0, 1]));
-    const flatLabels = env.drawFrame();
-    const flatTxt = env.getEl('solarArAimReadout').textContent;
-    assert.ok(flatTxt.includes('(-90°)'), `Masa düz yatışta bakış -90° olmalı, gelen: ${flatTxt}`);
-    // Verify Sun Finder guide pill prompts lifting phone (or horizon-below if night)
-    const hasGuide = flatLabels.some((t) => t.includes('TELEFONU KALDIR') || t.includes('UFUK ALTI'));
-    assert.ok(hasGuide, `Masa bakışında yönlendirme etiketi çizilmeli, çizilenler: ${flatLabels.join(' | ')}`);
-    console.log('✅ Senaryo 1 (Android AbsoluteOrientationSensor + 3D ENU matris + masa yönlendirmesi) geçti:', aimTxt);
+      const aimTxt = env.getEl('solarArAimReadout').textContent;
+      assert.ok(aimTxt.startsWith(p.expect), `${p.label} için beklenen "${p.expect}", gelen "${aimTxt}"`);
+      assert.strictEqual(env.getEl('solarArSensorBtn').style.display, 'none', 'Android sensör akarken Pusula İzni gizli olmalı');
+      assert.strictEqual(env.getEl('solarArAimSunBtn').textContent, 'Güneşi Bul');
+
+      // Ufuk ekseni doğrulaması: bakılan ana yön (K/D/G/B) ekranın yatay ortasında (x ≈ 195), ufuk çizgisinin hafif altında (y > 422) olmalı!
+      const dirPill = pills.find((x) => x.text === p.centerDir);
+      assert.ok(dirPill, `${p.label} bakışında "${p.centerDir}" ufuk etiketi görünmeli`);
+      assert.ok(Math.abs(dirPill.x - 195) < 12, `${p.centerDir} yatay merkezde olmalı (eksen 90° dönük olmamalı!), x=${dirPill.x}`);
+      assert.ok(dirPill.y > 422, `${p.centerDir} ufuk çizgisi altında olmalı, y=${dirPill.y}`);
+    }
+
+    // Düz masa testi (-90°)
+    const envFlat = createMockEnv({ hasAbsoluteSensor: true, hasRequestPermission: true });
+    envFlat.getAbsSensor().emitQuat(w3cEulerToQuat(0, 0, 0));
+    const { texts: flatLabels } = envFlat.drawFrame();
+    assert.ok(envFlat.getEl('solarArAimReadout').textContent.includes('(-90°)'));
+    assert.ok(flatLabels.some((t) => t.includes('TELEFONU KALDIR') || t.includes('UFUK ALTI')));
+    console.log('✅ Senaryo 1 (Android W3C quaternion 4 yön + yatay ufuk + masa yönlendirmesi) geçti!');
   }
 
-  // 2. Android browser WITHOUT AbsoluteOrientationSensor (deviceorientationabsolute + requestPermission present!)
+  // 2. Landscape (90° yan tutuş) testi: Doğu 90° bakarken D 90° yine ekran ortasında ve ufuk yatay olmalı!
+  {
+    const env = createMockEnv({ hasAbsoluteSensor: true, screenAngle: 90 });
+    // Telefon 90° sola çevrilip yatay tutulduğunda: alpha=270, beta=0, gamma=-90 => Doğu'ya bakar, üst kenar (-xDev -> screenAngle 90 => +xDev)
+    // Daha kesin: normal dikey Doğu (a=270, b=90, g=0) + cihaz Z ekseninde +90° (CCW) döndür
+    const qUprightEast = w3cEulerToQuat(270, 90, 0);
+    // q_total = qUprightEast * q_z(+90) (screenAngle=90 => device rotated 90° CCW around screen normal +Z)
+    const s = Math.SQRT1_2, c = Math.SQRT1_2;
+    const [ax, ay, az, aw] = qUprightEast;
+    const qLand = [
+      aw * 0 + ax * c + ay * s - az * 0,
+      aw * 0 - ax * s + ay * c + az * 0,
+      aw * s + ax * 0 - ay * 0 + az * c,
+      aw * c - ax * 0 - ay * 0 - az * s
+    ];
+    env.getAbsSensor().emitQuat(qLand);
+    const { pills } = env.drawFrame();
+    const aimTxt = env.getEl('solarArAimReadout').textContent;
+    assert.ok(aimTxt.startsWith('PUSULA · 90° D (0°)'), `Yatay tutuş Doğu 90° olmalı, gelen: ${aimTxt}`);
+    const eastPill = pills.find((x) => x.text === 'D 90°');
+    assert.ok(eastPill && Math.abs(eastPill.x - 195) < 12 && eastPill.y > 422, 'Yatay tutuşta ufuk yatay ve ortada olmalı');
+    console.log('✅ Senaryo 2 (Yatay / Landscape 90° eksen hizalaması) geçti:', aimTxt);
+  }
+
+  // 3. Android deviceorientationabsolute fallback + göreceli koruma
   {
     const env = createMockEnv({ hasAbsoluteSensor: false, hasRequestPermission: true });
-    // Upright facing South (alpha=180), tilted up +30° (beta=120), gamma=0
     env.window.dispatchWindowEvent('deviceorientationabsolute', { alpha: 180, beta: 120, gamma: 0, absolute: true });
-    // Follow-up relative event with bogus alpha=10 must NOT overwrite absolute north!
     env.window.dispatchWindowEvent('deviceorientation', { alpha: 10, beta: 90, gamma: 0, absolute: false });
     env.flushTimers();
     env.drawFrame();
-
     const aimTxt = env.getEl('solarArAimReadout').textContent;
     assert.ok(aimTxt.startsWith('PUSULA · 180° G (30°)'), `Güney +30° okunmalı, gelen: ${aimTxt}`);
-    assert.strictEqual(env.getEl('solarArSensorBtn').style.display, 'none', 'deviceorientationabsolute geldiğinde Pusula İzni gizli kalmalı');
-    console.log('✅ Senaryo 2 (Android deviceorientationabsolute + göreceli koruma) geçti:', aimTxt);
+    assert.strictEqual(env.getEl('solarArSensorBtn').style.display, 'none');
+    console.log('✅ Senaryo 3 (Android deviceorientationabsolute + göreceli koruma) geçti:', aimTxt);
   }
 
-  // 3. True iOS Safari: no events before tap -> shows Pusula İzni after grace timeout -> canvas tap unlocks!
+  // 4. iOS Safari dokunuşla kilit açma + webkitCompassHeading
   {
     let allowGrant = false;
     const env = createMockEnv({
@@ -261,48 +295,40 @@ async function runTests() {
       maxTouchPoints: 5
     });
     env.flushTimers();
-    assert.strictEqual(env.getEl('solarArSensorBtn').style.display, 'inline-flex', 'iOS dokunuş öncesinde Pusula İzni görünmeli');
-
-    // User taps anywhere on AR canvas -> grants permission
+    assert.strictEqual(env.getEl('solarArSensorBtn').style.display, 'inline-flex');
     allowGrant = true;
     env.getEl('solarArCanvas').dispatch('pointerdown', { clientX: 195, clientY: 400, pointerId: 1 });
     await new Promise((r) => setTimeout(r, 10));
     env.window.dispatchWindowEvent('deviceorientation', { alpha: 0, beta: 90, gamma: 0, webkitCompassHeading: 210 });
     env.drawFrame();
-
-    const iosAim = env.getEl('solarArAimReadout').textContent;
-    assert.ok(iosAim.startsWith('PUSULA · 210° GB (0°)'), `iOS webkitCompassHeading 210° GB olmalı, gelen: ${iosAim}`);
-    assert.strictEqual(env.getEl('solarArSensorBtn').style.display, 'none', 'iOS izin sonrası Pusula İzni gizlenmeli');
-    console.log('✅ Senaryo 3 (iOS Safari dokunuşla kilit açma + webkitCompassHeading) geçti:', iosAim);
+    assert.ok(env.getEl('solarArAimReadout').textContent.startsWith('PUSULA · 210° GB (0°)'));
+    assert.strictEqual(env.getEl('solarArSensorBtn').style.display, 'none');
+    console.log('✅ Senaryo 4 (iOS Safari dokunuşla kilit açma + webkitCompassHeading) geçti!');
   }
 
-  // 4. Desktop browser (no sensors, no touch) -> never shows Pusula İzni!
+  // 5. Masaüstü & Göreceli jiroskop
   {
-    const env = createMockEnv({
+    const envDesk = createMockEnv({
       hasAbsoluteSensor: false,
       hasRequestPermission: true,
       userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/136.0.0.0 Safari/537.36',
       platform: 'Win32',
       maxTouchPoints: 0
     });
-    env.flushTimers();
-    env.drawFrame();
-    assert.strictEqual(env.getEl('solarArSensorBtn').style.display, 'none', 'Masaüstünde Pusula İzni asla görünmemeli');
-    assert.ok(env.getEl('solarArAimReadout').textContent.startsWith('MANUEL ·'), 'Masaüstünde MANUEL modu görünmeli');
-    console.log('✅ Senaryo 4 (Masaüstü tarayıcı temiz manuel mod) geçti.');
+    envDesk.flushTimers();
+    envDesk.drawFrame();
+    assert.strictEqual(envDesk.getEl('solarArSensorBtn').style.display, 'none');
+    assert.ok(envDesk.getEl('solarArAimReadout').textContent.startsWith('MANUEL ·'));
+
+    const envRel = createMockEnv({ hasAbsoluteSensor: false, hasRequestPermission: false });
+    envRel.window.dispatchWindowEvent('deviceorientation', { alpha: 90, beta: 90, gamma: 0, absolute: false });
+    envRel.drawFrame();
+    const relTxt = envRel.getEl('solarArAimReadout').textContent;
+    assert.ok(relTxt.startsWith('JİRO ·') && relTxt.includes('Hizala'));
+    console.log('✅ Senaryo 5 (Masaüstü & yalnızca jiroskop uyarısı) geçti!');
   }
 
-  // 5. Relative-only gyro phone -> labels JİRO · Hizala
-  {
-    const env = createMockEnv({ hasAbsoluteSensor: false, hasRequestPermission: false });
-    env.window.dispatchWindowEvent('deviceorientation', { alpha: 90, beta: 90, gamma: 0, absolute: false });
-    env.drawFrame();
-    const relTxt = env.getEl('solarArAimReadout').textContent;
-    assert.ok(relTxt.startsWith('JİRO ·') && relTxt.includes('Hizala'), `Yalnızca göreceli sensörde JİRO etiketi görünmeli, gelen: ${relTxt}`);
-    console.log('✅ Senaryo 5 (Yalnızca jiroskop cihaz uyarısı) geçti:', relTxt);
-  }
-
-  console.log('✅ Tüm 5 gerçek cihaz AR pusula ve yönelim testi başarıyla geçti!');
+  console.log('✅ Tüm W3C quaternion, 4-yön yatay ufuk ve platform izin testleri başarıyla geçti!');
 }
 
 runTests().catch((err) => {
