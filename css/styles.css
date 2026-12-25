@@ -1520,6 +1520,22 @@ body.night-red .phase-dot { background: var(--accent); }
   flex-wrap: wrap;
 }
 
+.install-guide-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--text-muted);
+}
+.install-step {
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  background: var(--input-bg);
+  border: 1px solid var(--border);
+  color: var(--text);
+}
+.install-step strong { color: var(--accent); }
+
 .toast {
   position: fixed;
   left: 50%;

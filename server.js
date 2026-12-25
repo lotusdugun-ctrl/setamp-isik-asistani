@@ -59,7 +59,7 @@ function getLocalIPs() {
 }
 
 server.listen(PORT, '0.0.0.0', () => {
-  console.log(`\n⚡ SetAmp PRO çalışıyor!`);
+  console.log(`\nGüneşYolu çalışıyor!`);
   console.log(`   Bilgisayarda:  http://localhost:${PORT}`);
   const ips = getLocalIPs();
   if (ips.length > 0) {

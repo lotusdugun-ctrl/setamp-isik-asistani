@@ -4,10 +4,17 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <meta name="theme-color" content="#0b0c0e" />
-  <title>SetAmp Solar — Güneş Yönü &amp; Saat</title>
+  <meta name="application-name" content="GüneşYolu" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="GüneşYolu" />
+  <title>GüneşYolu — Canlı AR &amp; Güneş Takibi</title>
   <link rel="manifest" href="./manifest.json" />
+  <link rel="icon" type="image/png" sizes="192x192" href="./assets/icon-192.png" />
   <link rel="icon" type="image/svg+xml" href="./assets/icon.svg" />
-  <link rel="stylesheet" href="./css/styles.css?v=31" />
+  <link rel="apple-touch-icon" sizes="180x180" href="./assets/apple-touch-icon.png" />
+  <link rel="stylesheet" href="./css/styles.css?v=32" />
 </head>
 <body>
   <div class="app-shell">
@@ -24,7 +31,7 @@
             </svg>
           </div>
           <div class="brand-text">
-            <span class="brand-name">SetAmp <span class="brand-accent">Solar</span></span>
+            <span class="brand-name">Güneş<span class="brand-accent">Yolu</span></span>
             <span id="solarCoordMeta" class="brand-meta mono">41.01°K · 28.98°D</span>
           </div>
         </div>
@@ -42,6 +49,8 @@
             <button type="button" class="theme-btn" data-theme="night" title="Karanlık set kırmızı gece modu">Gece</button>
           </div>
           <button type="button" id="mobileThemeBtn" class="btn btn-ghost btn-xs mobile-theme-btn" aria-label="Tema Değiştir">Stüdyo</button>
+          <button type="button" id="installAppTopBtn" class="btn btn-primary btn-xs" style="display:none;">Yükle</button>
+          <button type="button" id="shareAppBtn" class="btn btn-ghost btn-xs">Paylaş</button>
           <button type="button" id="exportSolarReportBtn" class="btn btn-soft btn-xs">Rapor</button>
         </div>
       </div>
@@ -258,6 +267,7 @@
                 <span id="solarArAimReadout" class="ar-pill mono">Bakış 180° G · Güneş 29°</span>
               </div>
               <div class="ar-hud-group">
+                <button type="button" id="installAppArBtn" class="ar-hud-btn ar-hud-accent" style="display:none;" title="Uygulamayı ana ekrana yükle">Uygulamayı Yükle</button>
                 <button type="button" id="solarArSensorBtn" class="ar-hud-btn ar-hud-accent" style="display:none;" title="iOS pusula ve jiroskop sensörünü etkinleştir">Pusula İzni</button>
                 <button type="button" id="solarArCalibrateBtn" class="ar-hud-btn" title="Ortadaki nişangahı güneşe tutup hizalayın">Hizala</button>
                 <button type="button" id="solarArFullscreenBtn" class="ar-hud-btn">Küçült</button>
@@ -345,6 +355,21 @@
     </nav>
   </div>
 
+  <!-- ==================== UYGULAMA YÜKLEME REHBERİ MODALI ==================== -->
+  <div id="installGuideModal" class="modal-backdrop">
+    <div class="modal" style="max-width:440px;">
+      <div class="panel-head" style="margin-bottom:10px;">
+        <h3 class="panel-title">GüneşYolu Uygulamasını Yükle</h3>
+        <button type="button" class="btn btn-ghost btn-xs" data-close-modal="installGuideModal" aria-label="Kapat">×</button>
+      </div>
+      <div id="installGuideBody" class="install-guide-body"></div>
+      <div class="modal-actions">
+        <button type="button" id="installGuideShareBtn" class="btn btn-primary" style="flex:1;">Bağlantıyı Paylaş</button>
+        <button type="button" class="btn btn-soft" data-close-modal="installGuideModal">Kapat</button>
+      </div>
+    </div>
+  </div>
+
   <!-- ==================== RAPOR MODALI ==================== -->
   <div id="reportModal" class="modal-backdrop">
     <div class="modal">
@@ -363,7 +388,7 @@
 
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
-  <script src="./js/solar.js?v=31"></script>
-  <script src="./js/solar-ui.js?v=31"></script>
+  <script src="./js/solar.js?v=32"></script>
+  <script src="./js/solar-ui.js?v=32"></script>
 </body>
 </html>

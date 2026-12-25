@@ -1,4 +1,4 @@
-const CACHE_NAME = 'setamp-solar-v31';
+const CACHE_NAME = 'gunesyolu-v32';
 const ASSETS = [
   './',
   './index.html',
@@ -6,7 +6,10 @@ const ASSETS = [
   './js/solar.js',
   './js/solar-ui.js',
   './manifest.json',
-  './assets/icon.svg'
+  './assets/icon.svg',
+  './assets/icon-192.png',
+  './assets/icon-512.png',
+  './assets/apple-touch-icon.png'
 ];
 
 self.addEventListener('install', (event) => {

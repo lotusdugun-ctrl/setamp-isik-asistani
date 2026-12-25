@@ -1,4 +1,4 @@
-// SetAmp Solar — Bağımsız Güneş Yönü, Yükseklik Eğrisi, Bina Gölge, Canlı AR & Bulut Enstrümanı
+// GüneşYolu — Bağımsız Güneş Yönü, Yükseklik Eğrisi, Bina Gölge, Canlı AR & Bulut Enstrümanı
 (function () {
   const Solar = window.SetSolar;
   if (!Solar) return;
@@ -125,6 +125,8 @@
     cameraStarting: false,
     userClosedCamera: false,
     needsIosSensorTap: false,
+    deferredInstallPrompt: null,
+    isInstalled: false,
     cameraStream: null,
     sensorActive: false,
     hasAbsoluteOrientation: false,
@@ -232,6 +234,85 @@
     if (titleEl) titleEl.textContent = title;
     if (bodyEl) bodyEl.textContent = text;
     if (modal) modal.classList.add('open');
+  }
+
+  function isStandaloneApp() {
+    return window.matchMedia?.('(display-mode: standalone)')?.matches
+      || window.matchMedia?.('(display-mode: fullscreen)')?.matches
+      || window.navigator.standalone === true;
+  }
+
+  function isIosDevice() {
+    return /iphone|ipad|ipod/i.test(navigator.userAgent || '')
+      || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  }
+
+  function updateInstallUI() {
+    live.isInstalled = isStandaloneApp();
+    const canShow = !live.isInstalled && (Boolean(live.deferredInstallPrompt) || isIosDevice() || /android/i.test(navigator.userAgent || ''));
+    const topBtn = document.getElementById('installAppTopBtn');
+    const arBtn = document.getElementById('installAppArBtn');
+    if (topBtn) topBtn.style.display = canShow ? 'inline-flex' : 'none';
+    if (arBtn) arBtn.style.display = canShow ? 'inline-flex' : 'none';
+  }
+
+  async function triggerInstallApp() {
+    if (live.deferredInstallPrompt) {
+      try {
+        live.deferredInstallPrompt.prompt();
+        const choice = await live.deferredInstallPrompt.userChoice;
+        if (choice && choice.outcome === 'accepted') {
+          live.deferredInstallPrompt = null;
+          live.isInstalled = true;
+          updateInstallUI();
+          toast('GüneşYolu ana ekrana yükleniyor...');
+          return;
+        }
+      } catch (_) {
+        // fallback to guide
+      }
+    }
+    const body = document.getElementById('installGuideBody');
+    if (body) {
+      if (isIosDevice()) {
+        body.innerHTML = `
+          <div>iPhone / iPad cihazlarda Safari güvenlik politikası gereği kurulum 2 kısa adımda yapılır:</div>
+          <div class="install-step"><strong>1. Adım:</strong> Safari'nin alt çubuğundaki <strong>Paylaş (↑)</strong> simgesine dokunun.</div>
+          <div class="install-step"><strong>2. Adım:</strong> Listeden <strong>"Ana Ekrana Ekle"</strong> seçeneğine dokunup <strong>Ekle</strong> deyin.</div>
+          <div style="font-size:12px;">Kurulumdan sonra GüneşYolu tam ekran uygulama olarak internetsiz de çalışır.</div>
+        `;
+      } else {
+        body.innerHTML = `
+          <div>Tarayıcınızdan tek adımda ana ekrana uygulama olarak kurabilirsiniz:</div>
+          <div class="install-step"><strong>1. Adım:</strong> Tarayıcı menüsünü (<strong>⋮</strong>) açın.</div>
+          <div class="install-step"><strong>2. Adım:</strong> <strong>"Uygulamayı yükle"</strong> veya <strong>"Ana ekrana ekle"</strong> seçeneğine dokunun.</div>
+          <div style="font-size:12px;">Kurulumdan sonra GüneşYolu tam ekran uygulama olarak çevrimdışı çalışır.</div>
+        `;
+      }
+    }
+    document.getElementById('installGuideModal')?.classList.add('open');
+  }
+
+  async function shareAppLink() {
+    const shareUrl = `${window.location.origin}${window.location.pathname}`;
+    if (navigator.share) {
+      try {
+        await navigator.share({
+          title: 'GüneşYolu',
+          text: 'Canlı AR kamera ile güneş yönü, saat ve bina gölge ölçümü:',
+          url: shareUrl
+        });
+        return;
+      } catch (_) {
+        // user cancelled or unsupported
+      }
+    }
+    try {
+      await navigator.clipboard.writeText(shareUrl);
+      toast('Uygulama bağlantısı kopyalandı');
+    } catch (_) {
+      toast(shareUrl);
+    }
   }
 
   // ==================== 3D ENU VEKTÖR MATEMATİĞİ (AR) ====================
@@ -2333,7 +2414,7 @@
     });
 
     const lines = [
-      `SETAMP SOLAR — GÜNEŞ & DOĞAL IŞIK PLANI`,
+      `GÜNEŞYOLU — GÜNEŞ & DOĞAL IŞIK PLANI`,
       `Konum: ${sState.locationName} (${sState.lat.toFixed(4)}, ${sState.lng.toFixed(4)})`,
       `Tarih: ${sState.dateIso}`,
       `────────────────────────────────`,
@@ -2601,6 +2682,23 @@
     document.getElementById('solarCompassLockBtn')?.addEventListener('click', toggle2DCompass);
     document.getElementById('solarRefreshWeatherBtn')?.addEventListener('click', () => fetchLiveCloudData(false));
 
+    // Kurulum & Paylaşım butonları
+    document.getElementById('installAppTopBtn')?.addEventListener('click', triggerInstallApp);
+    document.getElementById('installAppArBtn')?.addEventListener('click', triggerInstallApp);
+    document.getElementById('shareAppBtn')?.addEventListener('click', shareAppLink);
+    document.getElementById('installGuideShareBtn')?.addEventListener('click', shareAppLink);
+    window.addEventListener('beforeinstallprompt', (e) => {
+      e.preventDefault();
+      live.deferredInstallPrompt = e;
+      updateInstallUI();
+    });
+    window.addEventListener('appinstalled', () => {
+      live.deferredInstallPrompt = null;
+      live.isInstalled = true;
+      updateInstallUI();
+      toast('GüneşYolu uygulama olarak yüklendi');
+    });
+
     // Rapor modalı
     document.getElementById('exportSolarReportBtn')?.addEventListener('click', () => {
       openReportModal('Güneş & Doğal Işık Planı', buildSolarReport());
@@ -2645,6 +2743,7 @@
     setTheme(sState.theme);
     aimManualAtSun();
     bindAllEvents();
+    updateInstallUI();
     toggleArFullscreen(true);
     setSolarSubtab(live.subtab);
     renderSolarTab();
@@ -2663,7 +2762,7 @@
     });
 
     if ('serviceWorker' in navigator && (location.protocol === 'http:' || location.protocol === 'https:')) {
-      navigator.serviceWorker.register('./sw.js?v=31').then((reg) => reg.update()).catch(() => {});
+      navigator.serviceWorker.register('./sw.js?v=32').then((reg) => reg.update()).catch(() => {});
     }
   });
 })();
