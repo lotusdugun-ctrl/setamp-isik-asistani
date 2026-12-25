@@ -119,14 +119,17 @@
   const sState = loadSolarState();
 
   const live = {
-    subtab: 'compass', // 'compass' | 'camera' | 'cloud'
+    subtab: 'camera', // Varsayılan: açılışta anında Canlı AR Kamera
     saveDrawerOpen: false,
     cameraActive: false,
+    cameraStarting: false,
+    userClosedCamera: false,
+    needsIosSensorTap: false,
     cameraStream: null,
     sensorActive: false,
     hasAbsoluteOrientation: false,
     sensorReceived: false,
-    fullscreen: false,
+    fullscreen: true,
     manualAz: 180,
     manualEl: 22,
     headingOffsetDeg: 0,
@@ -426,19 +429,64 @@
     }
   }
 
-  async function startLiveCamera() {
-    if (live.cameraActive) { stopLiveCamera(); return; }
-    const sensorOk = await requestSensorPermissionIfNeeded();
-    if (sensorOk) {
+  async function enableIosSensorOnGesture() {
+    const ok = await requestSensorPermissionIfNeeded();
+    if (ok) {
       live.sensorActive = true;
       live.sensorReceived = false;
+      live.needsIosSensorTap = false;
+      attachOrientationListeners();
+      updateArControlsUI();
+      toast('Canlı pusula ve jiroskop etkinleştirildi');
+    } else {
+      toast('Pusula izni verilmedi — ekranı sürükleyerek yönlendirebilirsiniz');
+    }
+  }
+
+  async function startLiveCamera(options = {}) {
+    const isAuto = Boolean(options && options.auto);
+
+    if (live.cameraActive) {
+      if (!isAuto) {
+        live.userClosedCamera = true;
+        stopLiveCamera();
+      }
+      return;
+    }
+    if (live.cameraStarting) return;
+    live.cameraStarting = true;
+    if (!isAuto) live.userClosedCamera = false;
+
+    const requiresIosPrompt = typeof DeviceOrientationEvent !== 'undefined'
+      && typeof DeviceOrientationEvent.requestPermission === 'function';
+
+    if (requiresIosPrompt) {
+      if (!isAuto) {
+        const sensorOk = await requestSensorPermissionIfNeeded();
+        if (sensorOk) {
+          live.sensorActive = true;
+          live.sensorReceived = false;
+          live.needsIosSensorTap = false;
+          attachOrientationListeners();
+        } else {
+          live.needsIosSensorTap = true;
+        }
+      } else if (!live.sensorActive) {
+        // iOS sensör izni kullanıcı dokunuşu gerektirir — kamerayı bekletmeden başlat, HUD'da 1-tık izin göster
+        live.needsIosSensorTap = true;
+      }
+    } else if (typeof DeviceOrientationEvent !== 'undefined') {
+      live.sensorActive = true;
+      live.sensorReceived = false;
+      live.needsIosSensorTap = false;
       attachOrientationListeners();
     }
 
     const videoEl = document.getElementById('solarArVideo');
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      live.cameraStarting = false;
       updateArControlsUI();
-      toast('Arka kamera açılamadı — ekranı sürükleyerek kullanabilirsiniz');
+      if (!isAuto) toast('Arka kamera açılamadı — ekranı sürükleyerek kullanabilirsiniz');
       return;
     }
 
@@ -447,6 +495,12 @@
         video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 720 } },
         audio: false
       });
+      // Kullanıcı kamera açılırken başka sekmeye geçtiyse akışı hemen kapat
+      if (live.subtab !== 'camera') {
+        stream.getTracks().forEach((t) => t.stop());
+        live.cameraStarting = false;
+        return;
+      }
       live.cameraStream = stream;
       live.cameraActive = true;
       if (videoEl) {
@@ -456,11 +510,13 @@
       document.getElementById('solarArStage')?.classList.add('camera-live');
       updateArControlsUI();
       startArLoop();
-      toast('Canlı kamera aktif — telefonu gökyüzüne doğrultun');
+      if (!isAuto) toast('Canlı kamera aktif — telefonu gökyüzüne doğrultun');
     } catch (_) {
       live.cameraActive = false;
       updateArControlsUI();
-      toast('Kamera izni verilmedi — 360° önizlemede devam');
+      if (!isAuto) toast('Kamera izni verilmedi — 360° önizlemede devam');
+    } finally {
+      live.cameraStarting = false;
     }
   }
 
@@ -535,11 +591,15 @@
       camBtn.classList.toggle('btn-primary', !live.cameraActive);
     }
     const fsBtn = document.getElementById('solarArFullscreenBtn');
-    if (fsBtn) fsBtn.textContent = live.fullscreen ? 'Çık' : 'Tam Ekran';
+    if (fsBtn) fsBtn.textContent = live.fullscreen ? 'Küçült' : 'Tam Ekran';
     const modePill = document.getElementById('solarArModePill');
     if (modePill) {
       modePill.textContent = live.cameraActive && live.sensorReceived ? 'AR AKTİF' : live.cameraActive ? 'KAMERA' : 'ÖNİZLEME';
       modePill.classList.toggle('live-on', live.cameraActive);
+    }
+    const sensorBtn = document.getElementById('solarArSensorBtn');
+    if (sensorBtn) {
+      sensorBtn.style.display = (live.cameraActive && live.needsIosSensorTap && !live.sensorActive) ? 'inline-flex' : 'none';
     }
   }
 
@@ -1864,8 +1924,9 @@
   // ==================== GÖRÜNÜM GEÇİŞİ ====================
   function setSolarSubtab(sub) {
     stopPlayDay();
-    const valid = ['compass', 'camera', 'cloud'].includes(sub) ? sub : 'compass';
+    const valid = ['compass', 'camera', 'cloud'].includes(sub) ? sub : 'camera';
     live.subtab = valid;
+    document.body.classList.toggle('ar-view-active', valid === 'camera');
     document.querySelectorAll('[data-solar-subtab]').forEach((b) => {
       b.classList.toggle('active', b.dataset.solarSubtab === valid);
     });
@@ -1881,7 +1942,11 @@
     if (valid === 'camera') {
       startArLoop();
       drawArFrame();
+      if (!live.cameraActive && !live.userClosedCamera) {
+        startLiveCamera({ auto: true });
+      }
     } else {
+      if (live.fullscreen) toggleArFullscreen(false);
       stopArLoop();
       if (live.cameraActive) stopLiveCamera();
     }
@@ -2368,10 +2433,18 @@
     });
 
     // AR Kamera kontrolleri
-    document.getElementById('solarArCameraBtn')?.addEventListener('click', startLiveCamera);
+    document.getElementById('solarArCameraBtn')?.addEventListener('click', () => startLiveCamera({ auto: false }));
+    document.getElementById('solarArSensorBtn')?.addEventListener('click', enableIosSensorOnGesture);
     document.getElementById('solarArCalibrateBtn')?.addEventListener('click', calibrateToRealSun);
     document.getElementById('solarArCaptureRoofBtn')?.addEventListener('click', captureRoofFromArCrosshair);
     document.getElementById('solarArFullscreenBtn')?.addEventListener('click', () => toggleArFullscreen());
+    document.getElementById('solarArToCompassBtn')?.addEventListener('click', () => {
+      toggleArFullscreen(false);
+      setSolarSubtab('compass');
+    });
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape' && live.fullscreen) toggleArFullscreen(false);
+    });
     document.getElementById('solarArAimSunBtn')?.addEventListener('click', () => { aimManualAtSun(); drawArFrame(); });
     document.getElementById('solarObsMeasureArBtn')?.addEventListener('click', () => {
       setSolarSubtab('camera');
@@ -2572,11 +2645,25 @@
     setTheme(sState.theme);
     aimManualAtSun();
     bindAllEvents();
+    toggleArFullscreen(true);
     setSolarSubtab(live.subtab);
     renderSolarTab();
 
+    // Telefon kilitlenip tekrar açıldığında Canlı AR kamerasını anında yenile
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible' && live.subtab === 'camera' && !live.userClosedCamera) {
+        const tracks = live.cameraStream ? live.cameraStream.getVideoTracks() : [];
+        const streamDead = !live.cameraActive || tracks.length === 0 || tracks.every((t) => t.readyState !== 'live');
+        if (streamDead) {
+          live.cameraActive = false;
+          startLiveCamera({ auto: true });
+        }
+        startArLoop();
+      }
+    });
+
     if ('serviceWorker' in navigator && (location.protocol === 'http:' || location.protocol === 'https:')) {
-      navigator.serviceWorker.register('./sw.js?v=29').then((reg) => reg.update()).catch(() => {});
+      navigator.serviceWorker.register('./sw.js?v=31').then((reg) => reg.update()).catch(() => {});
     }
   });
 })();

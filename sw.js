@@ -1,4 +1,4 @@
-const CACHE_NAME = 'setamp-solar-v29';
+const CACHE_NAME = 'setamp-solar-v31';
 const ASSETS = [
   './',
   './index.html',

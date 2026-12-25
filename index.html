@@ -7,7 +7,7 @@
   <title>SetAmp Solar — Güneş Yönü &amp; Saat</title>
   <link rel="manifest" href="./manifest.json" />
   <link rel="icon" type="image/svg+xml" href="./assets/icon.svg" />
-  <link rel="stylesheet" href="./css/styles.css?v=29" />
+  <link rel="stylesheet" href="./css/styles.css?v=31" />
 </head>
 <body>
   <div class="app-shell">
@@ -30,8 +30,8 @@
         </div>
 
         <nav class="desktop-mode-nav" aria-label="Görünüm Modları">
-          <button type="button" class="mode-tab active" data-solar-subtab="compass">Pusula &amp; Saat</button>
-          <button type="button" class="mode-tab" data-solar-subtab="camera">Canlı AR</button>
+          <button type="button" class="mode-tab active" data-solar-subtab="camera">Canlı AR</button>
+          <button type="button" class="mode-tab" data-solar-subtab="compass">Pusula &amp; Saat</button>
           <button type="button" class="mode-tab" data-solar-subtab="cloud">Bulut Sayacı</button>
         </nav>
 
@@ -86,7 +86,7 @@
         <!-- =========================================================
              GÖRÜNÜM 1: PUSULA, YÜKSEKLİK EĞRİSİ, CEPHE, ENGEL & ÇİZELGE
              ========================================================= -->
-        <section id="solar-subtab-compass" class="view-panel active">
+        <section id="solar-subtab-compass" class="view-panel" style="display:none;">
           <!-- HERO KOKPİT: 360° Pusula (Sol) + Telemetri & Yükseklik Eğrisi (Sağ) -->
           <div class="cockpit-grid">
             <article class="panel dial-panel">
@@ -247,8 +247,8 @@
         <!-- =========================================================
              GÖRÜNÜM 2: CANLI AR KAMERA GÜNEŞ YOLU
              ========================================================= -->
-        <section id="solar-subtab-camera" class="view-panel" style="display:none;">
-          <div id="solarArStage" class="ar-stage">
+        <section id="solar-subtab-camera" class="view-panel active">
+          <div id="solarArStage" class="ar-stage ar-fullscreen">
             <video id="solarArVideo" class="ar-video" autoplay playsinline muted></video>
             <canvas id="solarArCanvas" class="ar-canvas"></canvas>
 
@@ -258,8 +258,9 @@
                 <span id="solarArAimReadout" class="ar-pill mono">Bakış 180° G · Güneş 29°</span>
               </div>
               <div class="ar-hud-group">
+                <button type="button" id="solarArSensorBtn" class="ar-hud-btn ar-hud-accent" style="display:none;" title="iOS pusula ve jiroskop sensörünü etkinleştir">Pusula İzni</button>
                 <button type="button" id="solarArCalibrateBtn" class="ar-hud-btn" title="Ortadaki nişangahı güneşe tutup hizalayın">Hizala</button>
-                <button type="button" id="solarArFullscreenBtn" class="ar-hud-btn">Tam Ekran</button>
+                <button type="button" id="solarArFullscreenBtn" class="ar-hud-btn">Küçült</button>
               </div>
             </div>
 
@@ -274,6 +275,7 @@
                 <button type="button" id="solarArCameraBtn" class="btn btn-primary btn-sm">Kamerayı Aç</button>
                 <button type="button" id="solarArCaptureRoofBtn" class="ar-hud-btn" title="Nişangahı bina çatısına tutup engel açısını kaydet">Çatı Açısı Ölç</button>
                 <button type="button" id="solarArAimSunBtn" class="ar-hud-btn">Güneşe Çevir</button>
+                <button type="button" id="solarArToCompassBtn" class="ar-hud-btn ar-fs-only">Pusula &amp; Saat</button>
               </div>
             </div>
           </div>
@@ -320,19 +322,19 @@
 
     <!-- ==================== MOBILE BOTTOM NAV (3 ODAKLI GÖRÜNÜM) ==================== -->
     <nav class="mobile-bottom-nav" aria-label="Güneş Görünümleri">
-      <button type="button" class="mnav-btn active" data-solar-subtab="compass">
-        <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75">
-          <circle cx="12" cy="12" r="9"/>
-          <polygon points="16.24 7.76 14.12 14.12 7.76 16.24 9.88 9.88 16.24 7.76"/>
-        </svg>
-        <span>Pusula &amp; Saat</span>
-      </button>
-      <button type="button" class="mnav-btn" data-solar-subtab="camera">
+      <button type="button" class="mnav-btn active" data-solar-subtab="camera">
         <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75">
           <path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/>
           <circle cx="12" cy="13" r="4"/>
         </svg>
         <span>Canlı AR</span>
+      </button>
+      <button type="button" class="mnav-btn" data-solar-subtab="compass">
+        <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75">
+          <circle cx="12" cy="12" r="9"/>
+          <polygon points="16.24 7.76 14.12 14.12 7.76 16.24 9.88 9.88 16.24 7.76"/>
+        </svg>
+        <span>Pusula &amp; Saat</span>
       </button>
       <button type="button" class="mnav-btn" data-solar-subtab="cloud">
         <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75">
@@ -361,7 +363,7 @@
 
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
-  <script src="./js/solar.js?v=29"></script>
-  <script src="./js/solar-ui.js?v=29"></script>
+  <script src="./js/solar.js?v=31"></script>
+  <script src="./js/solar-ui.js?v=31"></script>
 </body>
 </html>
