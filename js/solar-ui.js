@@ -1724,44 +1724,139 @@
     `;
   }
 
-  // ==================== CANLI BULUT & RÜZGAR (OPEN-METEO) ====================
+  // ==================== CANLI BULUT, 15DK IŞINIM (DNI) & RÜZGAR (OPEN-METEO) ====================
+  function classifyIrradiance(dni, diffuse, ghi, cloudLow) {
+    const totalBeam = dni + diffuse;
+    const directPct = totalBeam > 10 ? Math.round((dni / totalBeam) * 100) : 0;
+    if (ghi < 8 && dni < 8) {
+      return {
+        key: 'NIGHT',
+        label: 'UFUK ALTI / GECE',
+        cls: '',
+        directPct: 0,
+        advice: 'Direkt güneş ışınımı 0 W/m²; aşağıda yarın sabahın 15 dakikalık DNI eğilimi ve 6 saatlik bulut öngörüsü yer alır.'
+      };
+    }
+    if (dni >= 450 && directPct >= 65) {
+      return {
+        key: 'HARD',
+        label: 'SERT DİREKT GÜNEŞ',
+        cls: 'tag-caution',
+        directPct,
+        advice: `Keskin güneş (${dni} W/m² DNI, %${directPct} direkt oran) — sert gölge ve yüksek kontrast.`
+      };
+    }
+    if (dni >= 160 && directPct >= 38) {
+      return {
+        key: 'DIFFUSED',
+        label: cloudLow >= 25 ? 'DEĞİŞKEN / DİFÜZE' : 'HAFİF DİFÜZE GÜNEŞ',
+        cls: cloudLow >= 25 ? 'tag-danger' : 'tag-caution',
+        directPct,
+        advice: `Yarı yumuşak güneş (${dni} W/m² DNI · ${diffuse} W/m² difüze) — ince bulut / 1/4–1/2 silk etkisi.`
+      };
+    }
+    return {
+      key: 'SOFTBOX',
+      label: 'DOĞAL SOFTBOX',
+      cls: 'tag-safe',
+      directPct,
+      advice: `Direkt güneş düşük (${dni} W/m² DNI · ${diffuse} W/m² difüze) — yumuşak, gölgesiz ortam ışığı.`
+    };
+  }
+
   async function fetchLiveCloudData(silent = false) {
     if (live.weatherLoading) return;
     live.weatherLoading = true;
     live.weatherError = null;
     renderCloudWeatherPanel();
 
-    const url = `https://api.open-meteo.com/v1/forecast?latitude=${sState.lat.toFixed(4)}&longitude=${sState.lng.toFixed(4)}&current=cloud_cover,cloud_cover_low,cloud_cover_mid,cloud_cover_high,wind_speed_10m,wind_direction_10m&hourly=cloud_cover,cloud_cover_low,wind_speed_850hPa,wind_direction_850hPa&timezone=auto&forecast_days=1`;
+    const url = `https://api.open-meteo.com/v1/forecast?latitude=${sState.lat.toFixed(4)}&longitude=${sState.lng.toFixed(4)}&current=cloud_cover,cloud_cover_low,cloud_cover_mid,cloud_cover_high,wind_speed_10m,wind_direction_10m,direct_normal_irradiance,diffuse_radiation,shortwave_radiation&minutely_15=direct_normal_irradiance,diffuse_radiation,shortwave_radiation,sunshine_duration&hourly=cloud_cover,cloud_cover_low,wind_speed_850hPa,wind_direction_850hPa,direct_normal_irradiance,diffuse_radiation&timezone=auto&forecast_days=2`;
     try {
       const resp = await fetch(url);
       if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
       const data = await resp.json();
       const cur = data.current || {};
       const hr = data.hourly || {};
-      const times = hr.time || [];
-      const nowHour = new Date().getHours();
-      let idxNow = times.findIndex((t) => Number(t.slice(11, 13)) === nowHour);
-      if (idxNow < 0) idxNow = 0;
+      const m15 = data.minutely_15 || {};
+      const hrTimes = hr.time || [];
+      const m15Times = m15.time || [];
+      const curIso = String(cur.time || '');
 
-      const wind850Kmh = Number(hr.wind_speed_850hPa?.[idxNow]) || Number(cur.wind_speed_10m) || 18;
-      const wind850Dir = Number(hr.wind_direction_850hPa?.[idxNow] ?? cur.wind_direction_10m ?? 0);
+      let idxHr = curIso ? hrTimes.findIndex((t) => t.slice(0, 13) === curIso.slice(0, 13)) : -1;
+      if (idxHr < 0) {
+        const nowHour = new Date().getHours();
+        idxHr = hrTimes.findIndex((t) => Number(t.slice(11, 13)) === nowHour);
+      }
+      if (idxHr < 0) idxHr = 0;
+
+      let idxM15 = curIso ? m15Times.findIndex((t) => t >= curIso) : -1;
+      if (idxM15 < 0) idxM15 = Math.min(m15Times.length - 1, idxHr * 4);
+      if (idxM15 < 0) idxM15 = 0;
+
+      const wind850Kmh = Number(hr.wind_speed_850hPa?.[idxHr]) || Number(cur.wind_speed_10m) || 18;
+      const wind850Dir = Number(hr.wind_direction_850hPa?.[idxHr] ?? cur.wind_direction_10m ?? 0);
+
+      const curDni = Math.round(Number(cur.direct_normal_irradiance ?? m15.direct_normal_irradiance?.[idxM15]) || 0);
+      const curDif = Math.round(Number(cur.diffuse_radiation ?? m15.diffuse_radiation?.[idxM15]) || 0);
+      const curGhi = Math.round(Number(cur.shortwave_radiation ?? m15.shortwave_radiation?.[idxM15]) || 0);
+      const curSunSec = Number(m15.sunshine_duration?.[idxM15]) || 0;
+      const curSunPct = Math.max(0, Math.min(100, Math.round((curSunSec / 900) * 100)));
+
+      // 15 dakikalık 8 slot (2 saat): geceyse otomatik ertesi sabah ilk ışınım penceresini göster
+      let start15 = idxM15;
+      let min15Title = '15 DK DİREKT GÜNEŞ (DNI · ÖNÜMÜZDEKİ 2 SAAT)';
+      const upcomingAnyLight = m15Times
+        .slice(idxM15, idxM15 + 8)
+        .some((_, k) => (Number(m15.shortwave_radiation?.[idxM15 + k]) || 0) >= 10 || (Number(m15.direct_normal_irradiance?.[idxM15 + k]) || 0) >= 10);
+      if (!upcomingAnyLight && m15Times.length > idxM15 + 8) {
+        const nextDayIdx = m15Times.findIndex((t, i) => i > idxM15 && ((Number(m15.shortwave_radiation?.[i]) || 0) >= 15 || (Number(m15.direct_normal_irradiance?.[i]) || 0) >= 15));
+        if (nextDayIdx >= 0) {
+          start15 = nextDayIdx;
+          min15Title = '15 DK DİREKT GÜNEŞ (DNI · SONRAKİ GÜNDOĞUMU)';
+        }
+      }
+
+      const min15Slots = [];
+      for (let i = start15; i < Math.min(m15Times.length, start15 + 8); i++) {
+        const dni = Math.round(Number(m15.direct_normal_irradiance?.[i]) || 0);
+        const dif = Math.round(Number(m15.diffuse_radiation?.[i]) || 0);
+        const sunSec = Number(m15.sunshine_duration?.[i]) || 0;
+        min15Slots.push({
+          time: m15Times[i].slice(11, 16),
+          dni,
+          dif,
+          sunPct: Math.max(0, Math.min(100, Math.round((sunSec / 900) * 100)))
+        });
+      }
 
       const nextHours = [];
-      for (let i = idxNow; i < Math.min(times.length, idxNow + 6); i++) {
+      for (let i = idxHr; i < Math.min(hrTimes.length, idxHr + 6); i++) {
         nextHours.push({
-          hour: times[i].slice(11, 16),
+          hour: hrTimes[i].slice(11, 16),
           total: Math.round(Number(hr.cloud_cover?.[i]) || 0),
           low: Math.round(Number(hr.cloud_cover_low?.[i]) || 0),
+          dni: Math.round(Number(hr.direct_normal_irradiance?.[i]) || 0),
           windKmh: Math.round(Number(hr.wind_speed_850hPa?.[i]) || wind850Kmh)
         });
       }
 
+      const cloudLow = Math.round(Number(cur.cloud_cover_low) || 0);
+      const lightQuality = classifyIrradiance(curDni, curDif, curGhi, cloudLow);
+
       live.weather = {
         fetchedAt: formatClock(Date.now()).slice(0, 5),
+        modelTime: curIso ? curIso.slice(11, 16) : formatClock(Date.now()).slice(0, 5),
         cloudTotal: Math.round(Number(cur.cloud_cover) || 0),
-        cloudLow: Math.round(Number(cur.cloud_cover_low) || 0),
+        cloudLow,
         cloudMid: Math.round(Number(cur.cloud_cover_mid) || 0),
         cloudHigh: Math.round(Number(cur.cloud_cover_high) || 0),
+        dni: curDni,
+        diffuse: curDif,
+        ghi: curGhi,
+        sunshinePct: curSunPct,
+        lightQuality,
+        min15Title,
+        min15: min15Slots,
         windSpeedKmh: Math.round(wind850Kmh),
         windSpeedMs: Math.round((wind850Kmh / 3.6) * 10) / 10,
         windDirDeg: Math.round(wind850Dir),
@@ -1769,7 +1864,7 @@
         driftToCompass: Solar.azimuthToCompass(Solar.normalizeDeg(wind850Dir + 180), false),
         hourly: nextHours
       };
-      if (!silent) toast('Bulut ve rüzgar verisi güncellendi');
+      if (!silent) toast('15 dk ışınım (DNI) ve bulut verisi güncellendi');
     } catch (_) {
       live.weatherError = 'Canlı hava verisi alınamadı. Pusula, engel hesabı ve bulut sayacı çevrimdışı çalışır.';
       if (!silent) toast('İnternet yok — çevrimdışı modda devam');
@@ -2120,45 +2215,83 @@
     if (!live.weather) {
       el.innerHTML = `
         <div style="font-size:12.5px; color:var(--text-muted); margin-bottom:12px;">
-          ${esc(live.weatherError || 'Alçak/orta/yüksek bulut yoğunluğu, 850hPa rüzgar yönü ve 6 saatlik kesinti tahmini için canlı veriyi çekin.')}
+          ${esc(live.weatherError || '15 dakikalık direkt güneş ışınımı (DNI W/m²), difüze ışık oranı, bulut katmanları ve 850hPa rüzgar yönü için canlı veriyi çekin.')}
         </div>
-        <button id="fetchWeatherBtnInline" class="btn btn-soft btn-sm">Canlı Bulut &amp; Rüzgarı Getir</button>
+        <button id="fetchWeatherBtnInline" class="btn btn-soft btn-sm">Canlı Işınım &amp; Bulutu Getir</button>
       `;
       document.getElementById('fetchWeatherBtnInline')?.addEventListener('click', () => fetchLiveCloudData(false));
       return;
     }
 
     const w = live.weather;
+    const lq = w.lightQuality || classifyIrradiance(w.dni || 0, w.diffuse || 0, w.ghi || 0, w.cloudLow || 0);
     let riskLabel = 'AÇIK GÖKYÜZÜ';
     let riskCls = 'tag-safe';
-    let riskAdvice = 'Kesintisiz direkt güneş.';
+    let riskAdvice = lq.advice;
     if (w.cloudLow >= 75 || w.cloudTotal >= 85) {
       riskLabel = 'KAPALI / YUMUŞAK';
       riskCls = 'tag-safe';
-      riskAdvice = 'Güneş yoğun bulut arkasında sabit kalır; doğal softbox etkisi.';
+      if (lq.key !== 'NIGHT') {
+        riskAdvice = `${lq.advice} Alçak bulut %${w.cloudLow}.`;
+      }
     } else if (w.cloudLow >= 25 || (w.cloudTotal >= 30 && w.cloudTotal < 85)) {
       riskLabel = 'PARÇALI — KESİNTİ RİSKİ';
       riskCls = 'tag-danger';
-      riskAdvice = `Alçak bulut %${w.cloudLow}, ${w.windSpeedKmh} km/s hızla ${w.driftToCompass} yönüne akıyor.`;
+      riskAdvice = `Alçak bulut %${w.cloudLow}, ${w.windSpeedKmh} km/s hızla ${w.driftToCompass} yönüne akıyor. ${lq.key !== 'NIGHT' ? lq.advice : ''}`;
     }
 
+    const dniCol = w.dni >= 450 ? 'var(--accent)' : w.dni >= 160 ? 'var(--golden)' : 'var(--text-muted)';
+    const min15Html = (w.min15 && w.min15.length > 0) ? `
+      <div class="cloud-strip-label mono">
+        <span>${esc(w.min15Title || '15 DK DİREKT GÜNEŞ (DNI)')}</span>
+        <span>W/m²</span>
+      </div>
+      <div class="cloud-min15-strip mono">
+        ${w.min15.map((slot) => {
+          const dniPct = Math.max(slot.dni > 0 ? 10 : 0, Math.min(100, Math.round((slot.dni / 850) * 100)));
+          const difPct = Math.max(slot.dif > 0 ? 8 : 0, Math.min(100, Math.round((slot.dif / 450) * 100)));
+          const barCol = slot.dni >= 450 ? 'var(--accent)' : slot.dni >= 160 ? 'var(--golden)' : 'var(--info)';
+          return `
+            <div class="cloud-hour-col" title="DNI ${slot.dni} W/m² · Difüze ${slot.dif} W/m² · Güneş %${slot.sunPct}">
+              <div class="cloud-min15-bar-wrap">
+                <div class="cloud-min15-dif" style="height:${difPct}%;"></div>
+                <div class="cloud-min15-dni" style="height:${dniPct}%; background:${barCol};"></div>
+              </div>
+              <div style="font-size:10.5px; font-weight:700; color:${slot.dni >= 160 ? 'var(--text)' : 'var(--text-muted)'};">${slot.dni}</div>
+              <div style="font-size:9.5px; color:var(--text-dim);">${slot.time}</div>
+            </div>
+          `;
+        }).join('')}
+      </div>
+    ` : '';
+
     el.innerHTML = `
-      <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap; margin-bottom:8px;">
-        <span class="tag ${riskCls} mono">${riskLabel}</span>
-        <span class="mono" style="font-size:11px; color:var(--text-dim);">Güncellendi ${w.fetchedAt}</span>
+      <div style="display:flex; align-items:center; justify-content:space-between; gap:6px; flex-wrap:wrap; margin-bottom:8px;">
+        <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
+          <span class="tag ${lq.cls} mono">${esc(lq.label)}</span>
+          <span class="tag ${riskCls} mono">${riskLabel}</span>
+        </div>
+        <span class="mono" style="font-size:11px; color:var(--text-dim);">15dk · ${esc(w.modelTime || w.fetchedAt)}</span>
       </div>
       <div style="font-size:12px; color:var(--text-muted); margin-bottom:10px;">${esc(riskAdvice)}</div>
       <div class="cloud-layers-grid mono">
+        <div class="cloud-layer-box"><span class="metric-label">Direkt Işınım (DNI)</span><strong style="color:${dniCol};">${w.dni} W/m²</strong></div>
+        <div class="cloud-layer-box"><span class="metric-label">Difüze · Direkt Pay</span><strong>${w.diffuse} W/m² · %${lq.directPct}</strong></div>
         <div class="cloud-layer-box"><span class="metric-label">Alçak (Kesen)</span><strong style="color:${w.cloudLow >= 25 ? 'var(--caution)' : 'var(--text)'};">%${w.cloudLow}</strong></div>
-        <div class="cloud-layer-box"><span class="metric-label">Orta</span><strong>%${w.cloudMid}</strong></div>
-        <div class="cloud-layer-box"><span class="metric-label">Yüksek</span><strong>%${w.cloudHigh}</strong></div>
+        <div class="cloud-layer-box"><span class="metric-label">Orta / Yüksek</span><strong>%${w.cloudMid} / %${w.cloudHigh}</strong></div>
+        <div class="cloud-layer-box"><span class="metric-label">15dk Güneş Payı</span><strong>%${w.sunshinePct}</strong></div>
         <div class="cloud-layer-box"><span class="metric-label">850hPa Rüzgar</span><strong style="color:var(--info);">${w.windSpeedKmh} km/s → ${w.driftToCompass}</strong></div>
+      </div>
+      ${min15Html}
+      <div class="cloud-strip-label mono">
+        <span>6 SAATLİK BULUT ÖRTÜSÜ</span>
+        <span>%</span>
       </div>
       <div class="cloud-hourly-strip mono">
         ${w.hourly.map((h) => {
           const barCol = h.low >= 70 ? 'var(--text-muted)' : h.low >= 25 ? 'var(--caution)' : 'var(--safe)';
           return `
-            <div class="cloud-hour-col">
+            <div class="cloud-hour-col" title="Bulut %${h.total} (Alçak %${h.low}) · DNI ${h.dni} W/m²">
               <div class="cloud-hour-bar-wrap"><div class="cloud-hour-bar" style="height:${Math.max(8, h.total)}%; background:${barCol};"></div></div>
               <div style="font-size:11px; font-weight:700;">%${h.total}</div>
               <div style="font-size:10px; color:var(--text-dim);">${h.hour}</div>
@@ -2411,6 +2544,9 @@
       else {
         live.sensorActive = false;
         stopOrientationSensorsIfUnused();
+      }
+      if (valid === 'cloud' && !live.weather && !live.weatherLoading) {
+        fetchLiveCloudData(true);
       }
     }
   }
@@ -2829,9 +2965,11 @@
     });
 
     if (live.weather) {
+      const lq = live.weather.lightQuality;
       lines.push(``);
-      lines.push(`CANLI BULUT & RÜZGAR (${live.weather.fetchedAt}):`);
-      lines.push(`• Toplam Bulut: %${live.weather.cloudTotal} (Alçak: %${live.weather.cloudLow}) | 850hPa: ${live.weather.windSpeedKmh} km/s → ${live.weather.driftToCompass}`);
+      lines.push(`CANLI BULUT, IŞINIM & RÜZGAR (${live.weather.modelTime || live.weather.fetchedAt}):`);
+      lines.push(`• Işık Karakteri: ${lq ? lq.label : '—'} | DNI: ${live.weather.dni} W/m² · Difüze: ${live.weather.diffuse} W/m² (%${lq ? lq.directPct : 0} direkt)`);
+      lines.push(`• Bulut: %${live.weather.cloudTotal} (Alçak: %${live.weather.cloudLow}) | 850hPa: ${live.weather.windSpeedKmh} km/s → ${live.weather.driftToCompass}`);
     }
     return lines.join('\n');
   }
@@ -3148,7 +3286,7 @@
     });
 
     if ('serviceWorker' in navigator && (location.protocol === 'http:' || location.protocol === 'https:')) {
-      navigator.serviceWorker.register('./sw.js?v=34').then((reg) => reg.update()).catch(() => {});
+      navigator.serviceWorker.register('./sw.js?v=35').then((reg) => reg.update()).catch(() => {});
     }
   });
 })();

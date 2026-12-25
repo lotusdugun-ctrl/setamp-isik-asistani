@@ -173,6 +173,7 @@ function createMockEnv(opts = {}) {
     requestAnimationFrame: (fn) => { windowObj._lastRaf = fn; return 1; },
     cancelAnimationFrame: () => {},
     Float32Array,
+    fetch: opts.fetchImpl || (() => Promise.reject(new Error('offline'))),
     Math, Date, Number, String, Boolean, Array, Object, Set, Map, Promise, JSON, parseInt, parseFloat, isNaN, encodeURIComponent
   };
   if (opts.hasAbsoluteSensor) {
@@ -328,7 +329,58 @@ async function runTests() {
     console.log('✅ Senaryo 5 (Masaüstü & yalnızca jiroskop uyarısı) geçti!');
   }
 
-  console.log('✅ Tüm W3C quaternion, 4-yön yatay ufuk ve platform izin testleri başarıyla geçti!');
+  // 6. Canlı 15dk DNI ışınım + gece ertesi sabah penceresi + ışık karakteri sınıflandırması
+  {
+    const mockWeatherResp = {
+      current: {
+        time: '2026-12-25T13:00',
+        cloud_cover: 15,
+        cloud_cover_low: 10,
+        cloud_cover_mid: 5,
+        cloud_cover_high: 20,
+        wind_speed_10m: 14,
+        wind_direction_10m: 180,
+        direct_normal_irradiance: 680,
+        diffuse_radiation: 110,
+        shortwave_radiation: 490
+      },
+      minutely_15: {
+        time: [
+          '2026-12-25T13:00', '2026-12-25T13:15', '2026-12-25T13:30', '2026-12-25T13:45',
+          '2026-12-25T14:00', '2026-12-25T14:15', '2026-12-25T14:30', '2026-12-25T14:45'
+        ],
+        direct_normal_irradiance: [680, 640, 520, 310, 120, 480, 590, 610],
+        diffuse_radiation: [110, 120, 150, 190, 160, 140, 115, 105],
+        shortwave_radiation: [490, 470, 410, 290, 180, 380, 430, 440],
+        sunshine_duration: [900, 900, 750, 450, 0, 600, 900, 900]
+      },
+      hourly: {
+        time: [
+          '2026-12-25T13:00', '2026-12-25T14:00', '2026-12-25T15:00',
+          '2026-12-25T16:00', '2026-12-25T17:00', '2026-12-25T18:00'
+        ],
+        cloud_cover: [15, 35, 50, 25, 10, 5],
+        cloud_cover_low: [10, 30, 45, 20, 5, 0],
+        wind_speed_850hPa: [36, 38, 40, 34, 30, 28],
+        wind_direction_850hPa: [225, 225, 230, 220, 215, 210],
+        direct_normal_irradiance: [680, 420, 280, 190, 40, 0],
+        diffuse_radiation: [110, 150, 170, 110, 30, 0]
+      }
+    };
+    const env = createMockEnv({
+      fetchImpl: () => Promise.resolve({ ok: true, json: () => Promise.resolve(mockWeatherResp) })
+    });
+    env.getEl('solarRefreshWeatherBtn').dispatch('click');
+    await new Promise((r) => setTimeout(r, 20));
+    const html = env.getEl('cloudWeatherBody').innerHTML;
+    assert.ok(html.includes('SERT DİREKT GÜNEŞ'), '680 W/m² DNI sert direkt güneş olarak sınıflanmalı');
+    assert.ok(html.includes('680 W/m²'), 'Direkt DNI değeri görünmeli');
+    assert.ok(html.includes('110 W/m² · %86'), 'Difüze ve direkt oran görünmeli');
+    assert.ok(html.includes('13:15') && html.includes('14:45'), '15 dakikalık zaman dilimleri çizilmeli');
+    console.log('✅ Senaryo 6 (15dk DNI ışınım, difüze oran ve ışık sertliği sınıflandırması) geçti!');
+  }
+
+  console.log('✅ Tüm W3C quaternion, 4-yön yatay ufuk, 15dk DNI ve platform izin testleri başarıyla geçti!');
 }
 
 runTests().catch((err) => {
