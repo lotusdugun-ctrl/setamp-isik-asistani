@@ -1,4 +1,4 @@
-const CACHE_NAME = 'gunesyolu-v32';
+const CACHE_NAME = 'gunesyolu-v33';
 const ASSETS = [
   './',
   './index.html',

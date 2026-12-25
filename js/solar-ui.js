@@ -64,6 +64,7 @@
       theme: 'studio',
       cityId: 'istanbul',
       locationName: 'İstanbul',
+      locationSource: 'default',
       lat: 41.0082,
       lng: 28.9784,
       tz: 3,
@@ -94,6 +95,7 @@
           theme: ['studio', 'light', 'night'].includes(p.theme) ? p.theme : defaults.theme,
           cityId: p.cityId || defaults.cityId,
           locationName: p.locationName || defaults.locationName,
+          locationSource: p.locationSource || (p.cityId === 'gps' ? 'gps' : p.cityId && p.cityId !== 'istanbul' ? 'city' : 'default'),
           lat: Number(p.lat) || defaults.lat,
           lng: Number(p.lng) || defaults.lng,
           tz: Number.isFinite(Number(p.tz)) ? Number(p.tz) : defaults.tz,
@@ -124,13 +126,21 @@
     cameraActive: false,
     cameraStarting: false,
     userClosedCamera: false,
-    needsIosSensorTap: false,
+    needsSensorTap: false,
+    sensorPromptTimer: null,
+    autoGpsAttempted: false,
     deferredInstallPrompt: null,
     isInstalled: false,
     cameraStream: null,
+    absSensor: null,
+    absSensorDeviceFrame: false,
+    lastSensorMat: null,
+    sensorListenersAttached: false,
     sensorActive: false,
+    sensorSource: 'manual', // 'absolute-sensor' | 'absolute-event' | 'relative' | 'manual'
     hasAbsoluteOrientation: false,
     sensorReceived: false,
+    lastIosYawFix: null,
     fullscreen: true,
     manualAz: 180,
     manualEl: 22,
@@ -173,6 +183,7 @@
         theme: sState.theme,
         cityId: sState.cityId,
         locationName: sState.locationName,
+        locationSource: sState.locationSource,
         lat: sState.lat,
         lng: sState.lng,
         tz: sState.tz,
@@ -353,6 +364,29 @@
     }
     return typeof window.orientation === 'number' ? window.orientation : 0;
   }
+  function matrixBasis(mat, offsetDeg, useDeviceFrame = false) {
+    const xDev = { e: mat[0], n: mat[1], u: mat[2] };
+    const yDev = { e: mat[4], n: mat[5], u: mat[6] };
+    let f = { e: -mat[8], n: -mat[9], u: -mat[10] };
+    let r = xDev;
+    let u = yDev;
+    if (useDeviceFrame) {
+      const th = getScreenAngle() * DEG;
+      const ct = Math.cos(th), st = Math.sin(th);
+      r = { e: ct * xDev.e - st * yDev.e, n: ct * xDev.n - st * yDev.n, u: ct * xDev.u - st * yDev.u };
+      u = { e: st * xDev.e + ct * yDev.e, n: st * xDev.n + ct * yDev.n, u: st * xDev.u + ct * yDev.u };
+    }
+    const yawFix = offsetDeg || 0;
+    if (Math.abs(yawFix) > 0.01) {
+      f = rotateCW(f, yawFix);
+      r = rotateCW(r, yawFix);
+      u = rotateCW(u, yawFix);
+    }
+    f = normalize(f);
+    r = normalize(cross(f, u));
+    u = normalize(cross(r, f));
+    return { f, r, u };
+  }
   function sensorBasis(alphaDeg, betaDeg, gammaDeg, webkitHeading, offsetDeg) {
     const a = (alphaDeg || 0) * DEG;
     const b = (betaDeg || 0) * DEG;
@@ -371,9 +405,14 @@
     let u = { e: st * xDev.e + ct * yDev.e, n: st * xDev.n + ct * yDev.n, u: st * xDev.u + ct * yDev.u };
 
     let yawFix = offsetDeg || 0;
-    if (typeof webkitHeading === 'number' && !Number.isNaN(webkitHeading) && Math.hypot(f.e, f.n) > 0.14) {
-      const rawAz = Solar.normalizeDeg(Math.atan2(f.e, f.n) / DEG);
-      yawFix = webkitHeading - rawAz + (offsetDeg || 0);
+    if (typeof webkitHeading === 'number' && !Number.isNaN(webkitHeading)) {
+      if (Math.hypot(f.e, f.n) > 0.16) {
+        const rawAz = Solar.normalizeDeg(Math.atan2(f.e, f.n) / DEG);
+        live.lastIosYawFix = webkitHeading - rawAz;
+      }
+      if (typeof live.lastIosYawFix === 'number') {
+        yawFix = live.lastIosYawFix + (offsetDeg || 0);
+      }
     }
     if (Math.abs(yawFix) > 0.01) {
       f = rotateCW(f, yawFix);
@@ -384,6 +423,14 @@
     r = normalize(cross(f, u));
     u = normalize(cross(r, f));
     return { f, r, u };
+  }
+  function reapplyHeadingOffset() {
+    if (live.sensorSource === 'absolute-sensor' && live.lastSensorMat) {
+      live.targetBasis = matrixBasis(live.lastSensorMat, live.headingOffsetDeg, live.absSensorDeviceFrame);
+    } else if (live.lastOrientation) {
+      const o = live.lastOrientation;
+      live.targetBasis = sensorBasis(o.alpha, o.beta, o.gamma, o.wk, live.headingOffsetDeg);
+    }
   }
   function basisToAzEl(basis) {
     const az = Solar.normalizeDeg(Math.atan2(basis.f.e, basis.f.n) / DEG);
@@ -449,52 +496,160 @@
   }
 
   // ==================== SENSÖR & AR KAMERA ====================
-  function onArOrientation(e) {
-    if (e.type === 'deviceorientationabsolute' && e.alpha !== null) {
+  const sensorMatBuf = new Float32Array(16);
+
+  function isLiveSensorTracking() {
+    return Boolean(live.sensorActive && live.sensorReceived);
+  }
+
+  function isMobileTouchDevice() {
+    return isIosDevice()
+      || /android|mobile|tablet/i.test(navigator.userAgent || '')
+      || (typeof navigator.maxTouchPoints === 'number' && navigator.maxTouchPoints > 1);
+  }
+
+  function clearSensorPromptTimer() {
+    if (live.sensorPromptTimer) {
+      clearTimeout(live.sensorPromptTimer);
+      live.sensorPromptTimer = null;
+    }
+  }
+
+  function handleCompassHeadingUpdate(headingDeg) {
+    if (typeof headingDeg !== 'number' || Number.isNaN(headingDeg)) return;
+    live.compassHeading = Math.round(Solar.normalizeDeg(headingDeg));
+    if (live.pendingFacadeCapture) {
+      live.pendingFacadeCapture = false;
+      sState.windowFacing = live.compassHeading;
+      saveSolarState();
+      renderSolarTab();
+      toast(`Cephe açısı alındı: ${sState.windowFacing}° ${Solar.azimuthToCompass(sState.windowFacing, false)}`);
+      if (!live.compassEnabled && !live.sensorActive) stopOrientationSensorsIfUnused();
+      return;
+    }
+    if (live.compassEnabled && live.subtab === 'compass') {
+      renderCompassOnly();
+    }
+  }
+
+  function markSensorDataReceived(source) {
+    const wasManual = !live.sensorReceived;
+    const firstLock = wasManual || live.needsSensorTap || live.sensorSource !== source;
+    if (wasManual) live.smoothBasis = null;
+    live.sensorReceived = true;
+    live.needsSensorTap = false;
+    live.sensorSource = source;
+    clearSensorPromptTimer();
+    if (firstLock) updateArControlsUI();
+  }
+
+  function startAbsoluteSensor() {
+    if (live.absSensor || typeof window.AbsoluteOrientationSensor !== 'function') return;
+    let sensor = null;
+    let deviceFrame = false;
+    try {
+      sensor = new window.AbsoluteOrientationSensor({ frequency: 60, referenceFrame: 'screen' });
+    } catch (_) {
+      try {
+        sensor = new window.AbsoluteOrientationSensor({ frequency: 60, referenceFrame: 'device' });
+        deviceFrame = true;
+      } catch (__) {
+        return;
+      }
+    }
+
+    sensor.addEventListener('reading', () => {
+      if (!sensor.quaternion) return;
+      try {
+        sensor.populateMatrix(sensorMatBuf);
+      } catch (_) {
+        return;
+      }
+      if (Math.hypot(sensorMatBuf[8], sensorMatBuf[9], sensorMatBuf[10]) < 0.1) return;
+
+      live.absSensorDeviceFrame = deviceFrame;
+      live.lastSensorMat = Float32Array.from(sensorMatBuf);
       live.hasAbsoluteOrientation = true;
-    } else if (e.type === 'deviceorientation' && live.hasAbsoluteOrientation && typeof e.webkitCompassHeading !== 'number') {
+      const basis = matrixBasis(sensorMatBuf, live.headingOffsetDeg, deviceFrame);
+      if (live.sensorActive) {
+        live.targetBasis = basis;
+        markSensorDataReceived('absolute-sensor');
+      }
+      const heading = Math.hypot(basis.f.e, basis.f.n) > 0.2
+        ? basisToAzEl(basis).az
+        : Solar.normalizeDeg(Math.atan2(basis.u.e, basis.u.n) / DEG);
+      handleCompassHeadingUpdate(heading);
+    });
+
+    sensor.addEventListener('error', () => {
+      stopAbsoluteSensor();
+    });
+
+    try {
+      sensor.start();
+      live.absSensor = sensor;
+    } catch (_) {
+      live.absSensor = null;
+    }
+  }
+
+  function stopAbsoluteSensor() {
+    if (live.absSensor) {
+      try { live.absSensor.stop(); } catch (_) {}
+      live.absSensor = null;
+    }
+  }
+
+  function onArOrientation(e) {
+    // Donanım füzyonlu AbsoluteOrientationSensor aktifse Euler olaylarını ezme
+    if (live.sensorSource === 'absolute-sensor' && live.absSensor) return;
+
+    const alpha = typeof e.alpha === 'number' && !Number.isNaN(e.alpha) ? e.alpha : null;
+    const beta = typeof e.beta === 'number' && !Number.isNaN(e.beta) ? e.beta : null;
+    const gamma = typeof e.gamma === 'number' && !Number.isNaN(e.gamma) ? e.gamma : null;
+    const wk = typeof e.webkitCompassHeading === 'number' && !Number.isNaN(e.webkitCompassHeading) ? e.webkitCompassHeading : null;
+    if (alpha === null && wk === null) return;
+
+    const isAbsolute = e.type === 'deviceorientationabsolute' || e.absolute === true || wk !== null;
+    if (isAbsolute) {
+      live.hasAbsoluteOrientation = true;
+    } else if (live.hasAbsoluteOrientation) {
       return;
     }
 
-    const alpha = typeof e.alpha === 'number' ? e.alpha : null;
-    const beta = typeof e.beta === 'number' ? e.beta : null;
-    const gamma = typeof e.gamma === 'number' ? e.gamma : null;
-    const wk = typeof e.webkitCompassHeading === 'number' ? e.webkitCompassHeading : null;
-    if (alpha === null && wk === null) return;
-
     live.lastOrientation = { alpha, beta: beta ?? 90, gamma: gamma ?? 0, wk };
+    const basis = sensorBasis(alpha, beta ?? 90, gamma ?? 0, wk, live.headingOffsetDeg);
+
     if (live.sensorActive) {
-      live.sensorReceived = true;
-      live.targetBasis = sensorBasis(alpha, beta ?? 90, gamma ?? 0, wk, live.headingOffsetDeg);
+      live.targetBasis = basis;
+      markSensorDataReceived(isAbsolute ? 'absolute-event' : 'relative');
     }
 
-    const heading = wk !== null ? wk : (alpha !== null ? Solar.normalizeDeg(360 - alpha) : null);
-    if (heading !== null && !Number.isNaN(heading)) {
-      live.compassHeading = Math.round(heading);
-      if (live.pendingFacadeCapture) {
-        live.pendingFacadeCapture = false;
-        sState.windowFacing = live.compassHeading;
-        saveSolarState();
-        renderSolarTab();
-        toast(`Cephe açısı alındı: ${sState.windowFacing}° ${Solar.azimuthToCompass(sState.windowFacing, false)}`);
-        if (!live.compassEnabled && !live.sensorActive) detachOrientationIfUnused();
-        return;
-      }
-      if (live.compassEnabled && live.subtab === 'compass') {
-        renderCompassOnly();
-      }
-    }
+    const tiltHeading = Math.hypot(basis.f.e, basis.f.n) > 0.2
+      ? basisToAzEl(basis).az
+      : (wk !== null ? wk : (alpha !== null ? Solar.normalizeDeg(360 - alpha) : null));
+    handleCompassHeadingUpdate(tiltHeading);
   }
 
   function attachOrientationListeners() {
+    if (live.sensorListenersAttached) return;
     window.addEventListener('deviceorientationabsolute', onArOrientation, true);
     window.addEventListener('deviceorientation', onArOrientation, true);
+    live.sensorListenersAttached = true;
   }
 
-  function detachOrientationIfUnused() {
+  function stopOrientationSensorsIfUnused() {
     if (!live.sensorActive && !live.compassEnabled && !live.pendingFacadeCapture) {
-      window.removeEventListener('deviceorientationabsolute', onArOrientation, true);
-      window.removeEventListener('deviceorientation', onArOrientation, true);
+      clearSensorPromptTimer();
+      stopAbsoluteSensor();
+      if (live.sensorListenersAttached) {
+        window.removeEventListener('deviceorientationabsolute', onArOrientation, true);
+        window.removeEventListener('deviceorientation', onArOrientation, true);
+        live.sensorListenersAttached = false;
+      }
+      live.sensorSource = 'manual';
+      live.hasAbsoluteOrientation = false;
+      live.lastSensorMat = null;
     }
   }
 
@@ -504,22 +659,78 @@
         const res = await DeviceOrientationEvent.requestPermission();
         return res === 'granted';
       }
-      return typeof DeviceOrientationEvent !== 'undefined';
+      return typeof DeviceOrientationEvent !== 'undefined' || typeof window.AbsoluteOrientationSensor === 'function';
     } catch (_) {
       return false;
     }
   }
 
-  async function enableIosSensorOnGesture() {
+  function startOrientationSensors(options = {}) {
+    const userGesture = Boolean(options && options.userGesture);
+    live.sensorActive = true;
+    clearSensorPromptTimer();
+
+    // Android Chrome / Samsung Internet / Edge: 9-eksen füzyonlu gerçek kuzey sensörü + event dinleyicileri hemen bağla
+    startAbsoluteSensor();
+    attachOrientationListeners();
+
+    const hasRequestFn = typeof DeviceOrientationEvent !== 'undefined'
+      && typeof DeviceOrientationEvent.requestPermission === 'function';
+
+    if (hasRequestFn) {
+      if (userGesture) {
+        requestSensorPermissionIfNeeded().then((ok) => {
+          if (ok) {
+            live.needsSensorTap = false;
+            startAbsoluteSensor();
+            attachOrientationListeners();
+          } else if (!live.sensorReceived) {
+            live.needsSensorTap = true;
+          }
+          updateArControlsUI();
+        });
+      } else {
+        // Dokunuşsuz otomatik izin destekleyen tarayıcılarda sessizce dene; iOS reddederse bekleme süresinden sonra buton göster
+        try {
+          Promise.resolve(DeviceOrientationEvent.requestPermission())
+            .then((res) => {
+              if (res === 'granted') {
+                live.needsSensorTap = false;
+                startAbsoluteSensor();
+                attachOrientationListeners();
+                updateArControlsUI();
+              }
+            })
+            .catch(() => {});
+        } catch (_) {
+          // iOS Safari kullanıcı dokunuşu bekler
+        }
+
+        live.sensorPromptTimer = setTimeout(() => {
+          live.sensorPromptTimer = null;
+          if (live.sensorActive && !live.sensorReceived && isMobileTouchDevice()) {
+            live.needsSensorTap = true;
+            updateArControlsUI();
+          }
+        }, 1100);
+      }
+    } else {
+      live.needsSensorTap = false;
+    }
+    updateArControlsUI();
+  }
+
+  async function enableSensorOnGesture() {
     const ok = await requestSensorPermissionIfNeeded();
     if (ok) {
       live.sensorActive = true;
-      live.sensorReceived = false;
-      live.needsIosSensorTap = false;
+      live.needsSensorTap = false;
+      clearSensorPromptTimer();
+      startAbsoluteSensor();
       attachOrientationListeners();
       updateArControlsUI();
       toast('Canlı pusula ve jiroskop etkinleştirildi');
-    } else {
+    } else if (!live.sensorReceived) {
       toast('Pusula izni verilmedi — ekranı sürükleyerek yönlendirebilirsiniz');
     }
   }
@@ -538,35 +749,14 @@
     live.cameraStarting = true;
     if (!isAuto) live.userClosedCamera = false;
 
-    const requiresIosPrompt = typeof DeviceOrientationEvent !== 'undefined'
-      && typeof DeviceOrientationEvent.requestPermission === 'function';
-
-    if (requiresIosPrompt) {
-      if (!isAuto) {
-        const sensorOk = await requestSensorPermissionIfNeeded();
-        if (sensorOk) {
-          live.sensorActive = true;
-          live.sensorReceived = false;
-          live.needsIosSensorTap = false;
-          attachOrientationListeners();
-        } else {
-          live.needsIosSensorTap = true;
-        }
-      } else if (!live.sensorActive) {
-        // iOS sensör izni kullanıcı dokunuşu gerektirir — kamerayı bekletmeden başlat, HUD'da 1-tık izin göster
-        live.needsIosSensorTap = true;
-      }
-    } else if (typeof DeviceOrientationEvent !== 'undefined') {
-      live.sensorActive = true;
-      live.sensorReceived = false;
-      live.needsIosSensorTap = false;
-      attachOrientationListeners();
-    }
+    // Pusula ve jiroskopu kamerayı beklemeden ANINDA başlat
+    startOrientationSensors({ userGesture: !isAuto });
 
     const videoEl = document.getElementById('solarArVideo');
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
       live.cameraStarting = false;
       updateArControlsUI();
+      if (isAuto) autoDetectLocationOnStart();
       if (!isAuto) toast('Arka kamera açılamadı — ekranı sürükleyerek kullanabilirsiniz');
       return;
     }
@@ -591,13 +781,14 @@
       document.getElementById('solarArStage')?.classList.add('camera-live');
       updateArControlsUI();
       startArLoop();
-      if (!isAuto) toast('Canlı kamera aktif — telefonu gökyüzüne doğrultun');
+      if (!isAuto) toast('Canlı kamera aktif — sarı ok yönünde telefonu çevirin');
     } catch (_) {
       live.cameraActive = false;
       updateArControlsUI();
-      if (!isAuto) toast('Kamera izni verilmedi — 360° önizlemede devam');
+      if (!isAuto) toast('Kamera izni verilmedi — pusula önizlemesinde devam');
     } finally {
       live.cameraStarting = false;
+      if (isAuto) autoDetectLocationOnStart();
     }
   }
 
@@ -611,9 +802,10 @@
     live.cameraActive = false;
     live.sensorActive = false;
     live.sensorReceived = false;
+    live.needsSensorTap = false;
     live.smoothBasis = null;
     live.targetBasis = null;
-    detachOrientationIfUnused();
+    stopOrientationSensorsIfUnused();
     document.getElementById('solarArStage')?.classList.remove('camera-live');
     if (live.fullscreen) toggleArFullscreen(false);
     updateArControlsUI();
@@ -628,15 +820,42 @@
       const cur = basisToAzEl(live.smoothBasis);
       const delta = shortestAngleDelta(cur.az, realSun.azimuth);
       live.headingOffsetDeg = Math.round((live.headingOffsetDeg + delta) * 10) / 10;
-      if (live.lastOrientation) {
-        const o = live.lastOrientation;
-        live.targetBasis = sensorBasis(o.alpha, o.beta, o.gamma, o.wk, live.headingOffsetDeg);
-      }
+      reapplyHeadingOffset();
       toast(`Pusula güneşe hizalandı (${live.headingOffsetDeg >= 0 ? '+' : ''}${Math.round(live.headingOffsetDeg)}°)`);
     } else {
       aimManualAtSun(refMin);
       toast('Görünüm güncel güneş konumuna çevrildi');
     }
+  }
+
+  function aimOrGuideToSun() {
+    const { year, month, day } = parseIsoDate(sState.dateIso);
+    const selPos = Solar.getSolarPosition(year, month, day, sState.minute, sState.lat, sState.lng, sState.tz);
+
+    if (live.sensorActive && live.sensorReceived && live.smoothBasis) {
+      if (Math.abs(live.headingOffsetDeg) > 0.5) {
+        live.headingOffsetDeg = 0;
+        reapplyHeadingOffset();
+      }
+      const look = basisToAzEl(live.smoothBasis);
+      const dAz = Math.round(shortestAngleDelta(look.az, selPos.azimuth));
+      const dEl = Math.round(selPos.elevation - look.el);
+      if (selPos.elevation <= 0) {
+        toast(`Güneş ufuk altında (${Math.round(selPos.elevation)}°) · ${Math.round(selPos.azimuth)}° ${selPos.compass}`);
+      } else if (Math.abs(dAz) <= 10 && Math.abs(dEl) <= 10) {
+        toast(`Güneş tam karşınızda (${Math.round(selPos.azimuth)}° ${selPos.compass}, ${Math.round(selPos.elevation)}°)`);
+      } else {
+        const hTxt = Math.abs(dAz) > 10 ? `${dAz > 0 ? 'sağa' : 'sola'} ${Math.abs(dAz)}° çevirin` : '';
+        const vTxt = Math.abs(dEl) > 10 ? `${dEl > 0 ? 'yukarı' : 'aşağı'} ${Math.abs(dEl)}° eğin` : '';
+        const dirTxt = [hTxt, vTxt].filter(Boolean).join(', ');
+        toast(`Güneş ${Math.round(selPos.azimuth)}° ${selPos.compass} yönünde — ${dirTxt}`);
+      }
+      drawArFrame();
+      return;
+    }
+
+    aimManualAtSun();
+    drawArFrame();
   }
 
   function captureRoofFromArCrosshair() {
@@ -667,7 +886,7 @@
   function updateArControlsUI() {
     const camBtn = document.getElementById('solarArCameraBtn');
     if (camBtn) {
-      camBtn.textContent = live.cameraActive ? 'Kamerayı Kapat' : 'Kamerayı Aç';
+      camBtn.textContent = live.cameraActive ? 'Kamera Kapat' : 'Kamerayı Aç';
       camBtn.classList.toggle('btn-danger-soft', live.cameraActive);
       camBtn.classList.toggle('btn-primary', !live.cameraActive);
     }
@@ -675,12 +894,22 @@
     if (fsBtn) fsBtn.textContent = live.fullscreen ? 'Küçült' : 'Tam Ekran';
     const modePill = document.getElementById('solarArModePill');
     if (modePill) {
-      modePill.textContent = live.cameraActive && live.sensorReceived ? 'AR AKTİF' : live.cameraActive ? 'KAMERA' : 'ÖNİZLEME';
-      modePill.classList.toggle('live-on', live.cameraActive);
+      const liveCompass = live.sensorActive && live.sensorReceived;
+      modePill.textContent = liveCompass ? 'PUSULA AKTİF' : live.cameraActive ? 'KAMERA' : 'ÖNİZLEME';
+      modePill.classList.toggle('live-on', live.cameraActive || liveCompass);
     }
     const sensorBtn = document.getElementById('solarArSensorBtn');
     if (sensorBtn) {
-      sensorBtn.style.display = (live.cameraActive && live.needsIosSensorTap && !live.sensorActive) ? 'inline-flex' : 'none';
+      sensorBtn.style.display = (live.needsSensorTap && !live.sensorReceived) ? 'inline-flex' : 'none';
+    }
+    const gpsBtn = document.getElementById('solarArGpsBtn');
+    if (gpsBtn) {
+      gpsBtn.classList.toggle('is-gps-ok', sState.cityId === 'gps');
+      gpsBtn.title = sState.cityId === 'gps' ? `Aktif konum: ${sState.locationName} (yenilemek için dokunun)` : `Aktif konum: ${sState.locationName} — GPS almak için dokunun`;
+    }
+    const aimBtn = document.getElementById('solarArAimSunBtn');
+    if (aimBtn) {
+      aimBtn.textContent = (live.sensorActive && live.sensorReceived) ? 'Güneşi Bul' : 'Güneşe Çevir';
     }
   }
 
@@ -756,11 +985,11 @@
 
     let basis;
     if (live.sensorActive && live.sensorReceived && live.targetBasis) {
-      if (!live.smoothBasis) {
+      if (!live.smoothBasis || dot(live.smoothBasis.f, live.targetBasis.f) < -0.5 || dot(live.smoothBasis.u, live.targetBasis.u) < -0.5) {
         live.smoothBasis = live.targetBasis;
       } else {
-        const f = normalize(lerpVec(live.smoothBasis.f, live.targetBasis.f, 0.24));
-        const u0 = normalize(lerpVec(live.smoothBasis.u, live.targetBasis.u, 0.24));
+        const f = normalize(lerpVec(live.smoothBasis.f, live.targetBasis.f, 0.30));
+        const u0 = normalize(lerpVec(live.smoothBasis.u, live.targetBasis.u, 0.30));
         const r = normalize(cross(f, u0));
         const u = normalize(cross(r, f));
         live.smoothBasis = { f, r, u };
@@ -774,12 +1003,34 @@
     const look = basisToAzEl(basis);
     const { year, month, day } = parseIsoDate(sState.dateIso);
     const selPos = Solar.getSolarPosition(year, month, day, sState.minute, sState.lat, sState.lng, sState.tz);
+    const liveSensorsOn = live.sensorActive && live.sensorReceived;
+    const isTrueNorth = liveSensorsOn && (live.sensorSource === 'absolute-sensor' || live.sensorSource === 'absolute-event');
     const aimEl = document.getElementById('solarArAimReadout');
     if (aimEl) {
-      const prefix = live.cameraActive && live.sensorReceived ? 'AR · ' : live.cameraActive ? 'KAM · ' : '';
-      aimEl.textContent = `${prefix}Bakış ${Math.round(look.az)}° ${Solar.azimuthToCompass(look.az, false)} (${Math.round(look.el)}°) · Güneş ${Math.round(selPos.azimuth)}° / ${Math.round(selPos.elevation)}°`;
-      aimEl.classList.toggle('live-on', live.cameraActive);
+      const modeTag = isTrueNorth ? 'PUSULA' : liveSensorsOn ? 'JİRO' : 'MANUEL';
+      const tail = (liveSensorsOn && !isTrueNorth) ? ' · Hizala' : ` · Güneş ${Math.round(selPos.azimuth)}°`;
+      aimEl.textContent = `${modeTag} · ${Math.round(look.az)}° ${Solar.azimuthToCompass(look.az, false)} (${Math.round(look.el)}°)${tail}`;
+      aimEl.classList.toggle('live-on', isTrueNorth || live.cameraActive);
     }
+
+    // Güneş 3D yön vektörü ve ekrandaki projeksiyonu (çakışma önleme ve 3D yön oku için önden hesapla)
+    const selVec = skyVec(selPos.azimuth, selPos.elevation);
+    const selScr = projectSky(selVec, basis, cx, cy, focal);
+    const sx = dot(selVec, basis.r);
+    const sy = dot(selVec, basis.u);
+    const sz = dot(selVec, basis.f);
+    const angDistDeg = Math.acos(Math.max(-1, Math.min(1, sz))) / DEG;
+    const dAz = shortestAngleDelta(look.az, selPos.azimuth);
+    const dEl = selPos.elevation - look.el;
+    const projLen = Math.hypot(sx, sy);
+    const dirAngle = projLen > 0.08 ? Math.atan2(-sy, sx) : (dAz >= 0 ? 0 : Math.PI);
+    const sunInFrame = Boolean(selScr && selScr.x >= 20 && selScr.x <= W - 20 && selScr.y >= 54 && selScr.y <= H - 88);
+    const distToSunPx = sunInFrame ? Math.hypot(selScr.x - cx, selScr.y - cy) : Infinity;
+    const sunLocked = Boolean(sunInFrame && angDistDeg <= 7.5 && selPos.elevation > -2);
+    const showFinderRing = !sunLocked && (!sunInFrame || distToSunPx > 105);
+    const sunPillX = sunInFrame ? Math.max(76, Math.min(W - 76, selScr.x)) : cx;
+    const sunPillOffsetY = sunInFrame && selScr.y < cy && selScr.y > 92 ? -24 : 24;
+    const sunPillY = sunInFrame ? Math.max(66, Math.min(H - 102, selScr.y + sunPillOffsetY)) : cy;
 
     ctx.clearRect(0, 0, W, H);
 
@@ -851,8 +1102,12 @@
 
       const midObsAz = sState.obstacleMode === 'all' ? look.az : sState.obstacleAz;
       const obsLblPt = projectSky(skyVec(midObsAz, obsEl), basis, cx, cy, focal);
-      if (obsLblPt && obsLblPt.x > 36 && obsLblPt.x < W - 36 && obsLblPt.y > 42 && obsLblPt.y < H - 56) {
-        drawPill(ctx, obsLblPt.x, obsLblPt.y - 12, `ENGEL ${obsEl}°`, 'rgba(110, 24, 24, 0.90)', '#fecaca', 'rgba(220, 76, 70, 0.7)', '700 9.5px ui-monospace, monospace');
+      if (obsLblPt && obsLblPt.x > 40 && obsLblPt.x < W - 40 && obsLblPt.y > 46 && obsLblPt.y < H - 86) {
+        let obsPillY = obsLblPt.y - 13;
+        if (sunInFrame && Math.abs(obsLblPt.x - sunPillX) < 124 && Math.abs(obsPillY - sunPillY) < 30) {
+          obsPillY = obsLblPt.y + 15;
+        }
+        drawPill(ctx, obsLblPt.x, obsPillY, `ENGEL ${obsEl}°`, 'rgba(110, 24, 24, 0.90)', '#fecaca', 'rgba(220, 76, 70, 0.7)', '700 9.5px ui-monospace, monospace');
       }
     }
 
@@ -966,8 +1221,6 @@
       }
     }
 
-    const selScr = projectSky(skyVec(selPos.azimuth, selPos.elevation), basis, cx, cy, focal);
-    const sunInFrame = selScr && selScr.x >= 20 && selScr.x <= W - 20 && selScr.y >= 46 && selScr.y <= H - 58;
     if (sunInFrame) {
       const sunCol = selPos.phaseKey === 'BLUE' ? '#5d9ee6' : selPos.phaseKey === 'GOLDEN' ? '#df7b38' : '#e5a93c';
       const aheadPos = Solar.getSolarPosition(year, month, day, sState.minute + 20, sState.lat, sState.lng, sState.tz);
@@ -987,9 +1240,9 @@
         }
       }
       ctx.beginPath();
-      ctx.arc(selScr.x, selScr.y, 14, 0, Math.PI * 2);
+      ctx.arc(selScr.x, selScr.y, sunLocked ? 18 : 14, 0, Math.PI * 2);
       ctx.strokeStyle = sunCol;
-      ctx.lineWidth = 1.3;
+      ctx.lineWidth = sunLocked ? 1.8 : 1.3;
       ctx.stroke();
       ctx.beginPath();
       ctx.arc(selScr.x, selScr.y, 8, 0, Math.PI * 2);
@@ -998,25 +1251,109 @@
       ctx.strokeStyle = '#f2f1ed';
       ctx.lineWidth = 2;
       ctx.stroke();
-      drawPill(ctx, selScr.x, selScr.y + 22, `${Solar.formatMinutes(sState.minute)} · ${Math.round(selPos.azimuth)}° ${selPos.compass}`, 'rgba(11, 12, 14, 0.90)', '#e5a93c', '#e5a93c', '700 10px ui-monospace, monospace');
+      const sunPillTxt = sunLocked
+        ? `HİZADA · ${Solar.formatMinutes(sState.minute)} · ${Math.round(selPos.azimuth)}° ${selPos.compass}`
+        : `${Solar.formatMinutes(sState.minute)} · ${Math.round(selPos.azimuth)}° ${selPos.compass}`;
+      drawPill(ctx, sunPillX, sunPillY, sunPillTxt, 'rgba(11, 12, 14, 0.90)', '#e5a93c', '#e5a93c', '700 10px ui-monospace, monospace');
     } else {
-      const dAz = Math.round(shortestAngleDelta(look.az, selPos.azimuth));
-      const dEl = Math.round(selPos.elevation - look.el);
-      let guideText, gx = cx, gy = cy;
-      if (Math.abs(dAz) > 22) {
-        guideText = dAz > 0 ? `Güneş Sağda ${Math.abs(dAz)}° →` : `← Güneş Solda ${Math.abs(dAz)}°`;
-        gx = dAz > 0 ? W - 88 : 88;
-        gy = Math.max(66, Math.min(H - 80, cy - dEl * 2.2));
+      // Ekran kenarı yön işareti (güvenli HUD boşlukları içinde)
+      const cosD = Math.cos(dirAngle);
+      const sinD = Math.sin(dirAngle);
+      const safeLeft = 24;
+      const safeRight = W - 24;
+      const safeTop = 74;
+      const safeBottom = H - 132;
+      const tx = cosD > 0.001 ? (safeRight - cx) / cosD : cosD < -0.001 ? (safeLeft - cx) / cosD : 1e9;
+      const ty = sinD > 0.001 ? (safeBottom - cy) / sinD : sinD < -0.001 ? (safeTop - cy) / sinD : 1e9;
+      const tEdge = Math.max(0, Math.min(tx, ty));
+      const edgeX = cx + cosD * tEdge;
+      const edgeY = cy + sinD * tEdge;
+      const beaconCol = selPos.elevation <= 0 ? '#5d9ee6' : '#e5a93c';
+      drawArrowHead(ctx, edgeX, edgeY, dirAngle, 12, 'rgba(11, 12, 14, 0.85)');
+      drawArrowHead(ctx, edgeX, edgeY, dirAngle, 9, beaconCol);
+
+      // Merkez altı net yönlendirme etiketi
+      const absAz = Math.abs(Math.round(dAz));
+      const absEl = Math.abs(Math.round(dEl));
+      let guideText;
+      if (selPos.elevation <= 0) {
+        guideText = `UFUK ALTI (${Math.round(selPos.elevation)}°) · ${Math.round(selPos.azimuth)}° ${selPos.compass}`;
+      } else if (look.el < -38) {
+        guideText = `↑ TELEFONU KALDIR · GÜNEŞ ${Math.round(selPos.azimuth)}° ${selPos.compass}`;
+      } else if (look.el > 75 && selPos.elevation < 65) {
+        guideText = `↓ TELEFONU İNDİR · GÜNEŞ ${Math.round(selPos.azimuth)}° ${selPos.compass}`;
+      } else if (absAz > 135) {
+        guideText = `ARKANIZDA · ${dAz >= 0 ? 'SAĞA' : 'SOLA'} DÖN ${absAz}°`;
+      } else if (absAz > 16) {
+        const horiz = dAz > 0 ? `SAĞA ${absAz}° →` : `← SOLA ${absAz}°`;
+        const vert = absEl > 12 ? ` · ${dEl > 0 ? '↑' : '↓'} ${absEl}°` : '';
+        guideText = `${horiz}${vert}`;
       } else {
-        guideText = dEl > 0 ? `↑ Güneş Yukarıda (+${dEl}°)` : `↓ Güneş Aşağıda (${dEl}°)`;
-        gy = dEl > 0 ? 64 : H - 82;
+        guideText = dEl > 0 ? `↑ YUKARI KALDIR +${absEl}°` : `↓ AŞAĞI EĞ −${absEl}°`;
       }
-      drawPill(ctx, gx, gy, guideText, 'rgba(229, 169, 60, 0.94)', '#141005', '#f2f1ed', '700 10.5px ui-monospace, monospace');
+      const guideY = Math.min(H - 122, cy + 70);
+      drawPill(
+        ctx,
+        cx,
+        guideY,
+        guideText,
+        'rgba(11, 12, 14, 0.90)',
+        selPos.elevation <= 0 ? '#93c5fd' : '#f4c55b',
+        beaconCol,
+        '700 10.5px ui-monospace, monospace'
+      );
     }
 
-    // Optik nişangah
-    ctx.strokeStyle = 'rgba(242, 241, 237, 0.72)';
-    ctx.lineWidth = 1.1;
+    // Optik nişangah + 360° Güneş Bulucu yön halkası
+    const guideCol = selPos.elevation <= 0 ? '#5d9ee6' : '#e5a93c';
+    if (sunLocked) {
+      // Kilitli telemetre köşe parantezleri
+      const b = 22;
+      const bl = 7;
+      ctx.strokeStyle = 'rgba(0, 0, 0, 0.55)';
+      ctx.lineWidth = 3.2;
+      ctx.beginPath();
+      ctx.moveTo(cx - b, cy - b + bl); ctx.lineTo(cx - b, cy - b); ctx.lineTo(cx - b + bl, cy - b);
+      ctx.moveTo(cx + b - bl, cy - b); ctx.lineTo(cx + b, cy - b); ctx.lineTo(cx + b, cy - b + bl);
+      ctx.moveTo(cx - b, cy + b - bl); ctx.lineTo(cx - b, cy + b); ctx.lineTo(cx - b + bl, cy + b);
+      ctx.moveTo(cx + b - bl, cy + b); ctx.lineTo(cx + b, cy + b); ctx.lineTo(cx + b, cy + b - bl);
+      ctx.stroke();
+
+      ctx.strokeStyle = '#e5a93c';
+      ctx.lineWidth = 1.6;
+      ctx.stroke();
+    } else if (showFinderRing) {
+      // Merkez etrafında hassas yön bulucu halka ve canlı dönen yön oku (güneş kadraj dışındayken veya uzaktayken)
+      const ringR = 38;
+      ctx.beginPath();
+      ctx.arc(cx, cy, ringR, 0, Math.PI * 2);
+      ctx.strokeStyle = 'rgba(0, 0, 0, 0.45)';
+      ctx.lineWidth = 2.6;
+      ctx.stroke();
+      ctx.strokeStyle = 'rgba(242, 241, 237, 0.22)';
+      ctx.lineWidth = 1;
+      ctx.stroke();
+
+      // Hedef yöne hizalı yay vurgusu
+      ctx.beginPath();
+      ctx.arc(cx, cy, ringR, dirAngle - 0.42, dirAngle + 0.42);
+      ctx.strokeStyle = 'rgba(0, 0, 0, 0.6)';
+      ctx.lineWidth = 4.2;
+      ctx.stroke();
+      ctx.strokeStyle = guideCol;
+      ctx.lineWidth = 2.4;
+      ctx.stroke();
+
+      // Halka kenarında doğrudan güneşi işaret eden canlı ok ucu
+      const tipR = ringR + 11;
+      const tipX = cx + Math.cos(dirAngle) * tipR;
+      const tipY = cy + Math.sin(dirAngle) * tipR;
+      drawArrowHead(ctx, tipX, tipY, dirAngle, 9.5, 'rgba(11, 12, 14, 0.88)');
+      drawArrowHead(ctx, tipX, tipY, dirAngle, 7.2, guideCol);
+    }
+
+    ctx.strokeStyle = sunLocked ? '#e5a93c' : 'rgba(242, 241, 237, 0.78)';
+    ctx.lineWidth = sunLocked ? 1.4 : 1.1;
     ctx.beginPath();
     ctx.moveTo(cx - 14, cy); ctx.lineTo(cx - 5, cy);
     ctx.moveTo(cx + 5, cy); ctx.lineTo(cx + 14, cy);
@@ -1216,7 +1553,7 @@
       g.addEventListener('click', () => {
         stopPlayDay();
         sState.minute = Number(g.dataset.dialMin);
-        if (!live.sensorActive) aimManualAtSun();
+        if (!isLiveSensorTracking()) aimManualAtSun();
         renderSolarTab();
       });
     });
@@ -1320,7 +1657,7 @@
         const rawMin = minStart + t * (minEnd - minStart);
         sState.minute = Math.round(rawMin / 5) * 5;
         stopPlayDay();
-        if (!live.sensorActive) aimManualAtSun();
+        if (!isLiveSensorTracking()) aimManualAtSun();
         renderSolarTab();
       };
       let draggingChart = false;
@@ -1832,7 +2169,7 @@
   async function toggle2DCompass() {
     if (live.compassEnabled) {
       live.compassEnabled = false;
-      detachOrientationIfUnused();
+      stopOrientationSensorsIfUnused();
       renderSolarTab();
       toast('Canlı pusula kapatıldı');
       return;
@@ -1843,6 +2180,7 @@
       return;
     }
     live.compassEnabled = true;
+    startAbsoluteSensor();
     attachOrientationListeners();
     renderSolarTab();
     toast('Canlı pusula açıldı');
@@ -1862,39 +2200,69 @@
       return;
     }
     live.pendingFacadeCapture = true;
+    startAbsoluteSensor();
     attachOrientationListeners();
     toast('Telefonu cepheye doğrultun — yön okunuyor...');
     setTimeout(() => {
       if (live.pendingFacadeCapture) {
         live.pendingFacadeCapture = false;
-        detachOrientationIfUnused();
+        stopOrientationSensorsIfUnused();
         toast('Pusula verisi alınamadı — açıyı kaydırıcıdan ayarlayabilirsiniz');
       }
     }, 3500);
   }
 
-  function requestGPS() {
+  function requestGPS(options = {}) {
+    const silent = Boolean(options && options.silent);
     if (!navigator.geolocation) {
-      toast('Bu tarayıcıda GPS desteklenmiyor');
+      if (!silent) toast('Bu tarayıcıda GPS desteklenmiyor');
       return;
     }
-    toast('GPS konumu alınıyor...');
+    if (!silent) toast('GPS konumu alınıyor...');
     navigator.geolocation.getCurrentPosition(
       (p) => {
         sState.cityId = 'gps';
+        sState.locationSource = 'gps';
         sState.lat = Math.round(p.coords.latitude * 10000) / 10000;
         sState.lng = Math.round(p.coords.longitude * 10000) / 10000;
-        sState.tz = Math.round(-new Date().getTimezoneOffset() / 60);
+        sState.tz = Math.round((-new Date().getTimezoneOffset() / 60) * 4) / 4;
         sState.locationName = `GPS (${sState.lat.toFixed(3)}, ${sState.lng.toFixed(3)})`;
         saveSolarState();
-        aimManualAtSun();
+        if (!live.sensorActive || !live.sensorReceived) aimManualAtSun();
         renderSolarTab();
         fetchLiveCloudData(true);
-        toast('Set GPS konumu ayarlandı');
+        toast(silent ? 'GPS konumu güncellendi' : 'Set GPS konumu ayarlandı');
       },
-      () => toast('GPS izni alınamadı — listeden şehir seçebilirsiniz'),
-      { enableHighAccuracy: true, timeout: 8000 }
+      () => {
+        if (!silent) toast('GPS izni alınamadı — listeden şehir seçebilirsiniz');
+      },
+      { enableHighAccuracy: true, timeout: 8000, maximumAge: 180000 }
     );
+  }
+
+  async function autoDetectLocationOnStart() {
+    if (live.autoGpsAttempted || !navigator.geolocation) return;
+    live.autoGpsAttempted = true;
+    const shouldAuto = sState.locationSource === 'default' || sState.cityId === 'gps';
+    if (!shouldAuto) return;
+
+    try {
+      if (navigator.permissions && typeof navigator.permissions.query === 'function') {
+        const perm = await navigator.permissions.query({ name: 'geolocation' });
+        if (perm.state === 'granted') {
+          requestGPS({ silent: true });
+        } else if (perm.state === 'prompt' && sState.locationSource === 'default' && isMobileTouchDevice()) {
+          requestGPS({ silent: true });
+        }
+        return;
+      }
+    } catch (_) {
+      // Permissions API desteklenmiyorsa yalnızca varsayılan mobil açılışta dene
+    }
+
+    if (sState.locationSource === 'default' && isMobileTouchDevice()) {
+      requestGPS({ silent: true });
+    }
   }
 
   function saveCurrentLocationPreset(customName) {
@@ -1920,6 +2288,7 @@
     else sState.savedLocations.unshift(entry);
     if (sState.savedLocations.length > 20) sState.savedLocations.length = 20;
     sState.cityId = `saved:${entry.id}`;
+    sState.locationSource = 'saved';
     sState.locationName = clean;
     live.saveDrawerOpen = false;
     saveSolarState();
@@ -1931,6 +2300,7 @@
     const found = sState.savedLocations.find((x) => x.id === locId);
     if (!found) return;
     sState.cityId = `saved:${found.id}`;
+    sState.locationSource = 'saved';
     sState.locationName = found.name;
     sState.lat = found.lat;
     sState.lng = found.lng;
@@ -1992,12 +2362,12 @@
       sState.minute += stepMin;
       if (sState.minute >= endMin) {
         sState.minute = endMin;
-        if (!live.sensorActive) aimManualAtSun();
+        if (!isLiveSensorTracking()) aimManualAtSun();
         renderSolarTab();
         stopPlayDay();
         return;
       }
-      if (!live.sensorActive) aimManualAtSun();
+      if (!isLiveSensorTracking()) aimManualAtSun();
       renderSolarTab();
     }, 85);
   }
@@ -2023,13 +2393,21 @@
     if (valid === 'camera') {
       startArLoop();
       drawArFrame();
-      if (!live.cameraActive && !live.userClosedCamera) {
-        startLiveCamera({ auto: true });
+      if (!live.userClosedCamera) {
+        if (!live.cameraActive) {
+          startLiveCamera({ auto: true });
+        } else if (!live.sensorActive) {
+          startOrientationSensors({ userGesture: false });
+        }
       }
     } else {
       if (live.fullscreen) toggleArFullscreen(false);
       stopArLoop();
       if (live.cameraActive) stopLiveCamera();
+      else {
+        live.sensorActive = false;
+        stopOrientationSensorsIfUnused();
+      }
     }
   }
 
@@ -2168,7 +2546,7 @@
         b.addEventListener('click', () => {
           stopPlayDay();
           sState.minute = Number(b.dataset.quickMin);
-          if (!live.sensorActive) aimManualAtSun();
+          if (!isLiveSensorTracking()) aimManualAtSun();
           renderSolarTab();
         });
       });
@@ -2228,7 +2606,7 @@
       tlEl.querySelectorAll('[data-jump-min]').forEach((b) => {
         b.addEventListener('click', () => {
           const m = Number(b.dataset.jumpMin);
-          if (m > 0) { stopPlayDay(); sState.minute = m; if (!live.sensorActive) aimManualAtSun(m); renderSolarTab(); }
+          if (m > 0) { stopPlayDay(); sState.minute = m; if (!isLiveSensorTracking()) aimManualAtSun(m); renderSolarTab(); }
         });
       });
     }
@@ -2392,7 +2770,7 @@
       tr.addEventListener('click', () => {
         stopPlayDay();
         sState.minute = Number(tr.dataset.hourJump);
-        if (!live.sensorActive) aimManualAtSun();
+        if (!isLiveSensorTracking()) aimManualAtSun();
         renderSolarTab();
       });
     });
@@ -2472,10 +2850,7 @@
       const dy = y - live.dragStartY;
       if (live.sensorActive && live.sensorReceived) {
         live.headingOffsetDeg = live.dragStartOffset - dx * 0.25;
-        if (live.lastOrientation) {
-          const o = live.lastOrientation;
-          live.targetBasis = sensorBasis(o.alpha, o.beta, o.gamma, o.wk, live.headingOffsetDeg);
-        }
+        reapplyHeadingOffset();
       } else {
         live.manualAz = Solar.normalizeDeg(live.dragStartAz - dx * 0.35);
         live.manualEl = Math.max(-15, Math.min(82, live.dragStartEl + dy * 0.28));
@@ -2484,6 +2859,9 @@
     };
     const onUp = () => { live.dragging = false; };
     canvas.addEventListener('pointerdown', (e) => {
+      if (live.needsSensorTap && !live.sensorReceived) {
+        enableSensorOnGesture();
+      }
       onDown(e.clientX, e.clientY);
       try { canvas.setPointerCapture(e.pointerId); } catch (_) {}
     });
@@ -2515,7 +2893,8 @@
 
     // AR Kamera kontrolleri
     document.getElementById('solarArCameraBtn')?.addEventListener('click', () => startLiveCamera({ auto: false }));
-    document.getElementById('solarArSensorBtn')?.addEventListener('click', enableIosSensorOnGesture);
+    document.getElementById('solarArSensorBtn')?.addEventListener('click', enableSensorOnGesture);
+    document.getElementById('solarArGpsBtn')?.addEventListener('click', () => requestGPS({ silent: false }));
     document.getElementById('solarArCalibrateBtn')?.addEventListener('click', calibrateToRealSun);
     document.getElementById('solarArCaptureRoofBtn')?.addEventListener('click', captureRoofFromArCrosshair);
     document.getElementById('solarArFullscreenBtn')?.addEventListener('click', () => toggleArFullscreen());
@@ -2526,7 +2905,7 @@
     document.addEventListener('keydown', (e) => {
       if (e.key === 'Escape' && live.fullscreen) toggleArFullscreen(false);
     });
-    document.getElementById('solarArAimSunBtn')?.addEventListener('click', () => { aimManualAtSun(); drawArFrame(); });
+    document.getElementById('solarArAimSunBtn')?.addEventListener('click', aimOrGuideToSun);
     document.getElementById('solarObsMeasureArBtn')?.addEventListener('click', () => {
       setSolarSubtab('camera');
       toast('Nişangahı bina çatısına tutup "Çatı Açısı Ölç" butonuna dokunun');
@@ -2539,7 +2918,7 @@
       b.addEventListener('click', () => {
         stopPlayDay();
         sState.minute = Math.max(240, Math.min(1320, sState.minute + Number(b.dataset.solarShift || 0)));
-        if (!live.sensorActive) aimManualAtSun();
+        if (!isLiveSensorTracking()) aimManualAtSun();
         renderSolarTab();
       });
     });
@@ -2551,7 +2930,7 @@
       stopPlayDay();
       sState.dateIso = todayIso();
       sState.minute = nowMinutes();
-      if (!live.sensorActive) aimManualAtSun();
+      if (!isLiveSensorTracking()) aimManualAtSun();
       renderSolarTab();
       toast('Şu anki saate dönüldü');
     };
@@ -2582,17 +2961,18 @@
       const c = Solar.TR_CITIES.find((x) => x.id === val);
       if (c) {
         sState.cityId = c.id;
+        sState.locationSource = 'city';
         sState.locationName = c.name;
         sState.lat = c.lat;
         sState.lng = c.lng;
         sState.tz = c.tz;
         live.weather = null;
         saveSolarState();
-        aimManualAtSun();
+        if (!live.sensorActive || !live.sensorReceived) aimManualAtSun();
         renderSolarTab();
       }
     });
-    document.getElementById('solarGpsBtn')?.addEventListener('click', requestGPS);
+    document.getElementById('solarGpsBtn')?.addEventListener('click', () => requestGPS({ silent: false }));
 
     const saveLocInp = document.getElementById('solarSaveLocNameInput');
     document.getElementById('solarSaveLocToggleBtn')?.addEventListener('click', () => {
@@ -2748,7 +3128,7 @@
     setSolarSubtab(live.subtab);
     renderSolarTab();
 
-    // Telefon kilitlenip tekrar açıldığında Canlı AR kamerasını anında yenile
+    // Telefon kilitlenip tekrar açıldığında Canlı AR kamerasını ve pusulayı anında yenile
     document.addEventListener('visibilitychange', () => {
       if (document.visibilityState === 'visible' && live.subtab === 'camera' && !live.userClosedCamera) {
         const tracks = live.cameraStream ? live.cameraStream.getVideoTracks() : [];
@@ -2756,13 +3136,15 @@
         if (streamDead) {
           live.cameraActive = false;
           startLiveCamera({ auto: true });
+        } else {
+          startOrientationSensors({ userGesture: false });
         }
         startArLoop();
       }
     });
 
     if ('serviceWorker' in navigator && (location.protocol === 'http:' || location.protocol === 'https:')) {
-      navigator.serviceWorker.register('./sw.js?v=32').then((reg) => reg.update()).catch(() => {});
+      navigator.serviceWorker.register('./sw.js?v=33').then((reg) => reg.update()).catch(() => {});
     }
   });
 })();

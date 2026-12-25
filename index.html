@@ -14,7 +14,7 @@
   <link rel="icon" type="image/png" sizes="192x192" href="./assets/icon-192.png" />
   <link rel="icon" type="image/svg+xml" href="./assets/icon.svg" />
   <link rel="apple-touch-icon" sizes="180x180" href="./assets/apple-touch-icon.png" />
-  <link rel="stylesheet" href="./css/styles.css?v=32" />
+  <link rel="stylesheet" href="./css/styles.css?v=33" />
 </head>
 <body>
   <div class="app-shell">
@@ -267,8 +267,9 @@
                 <span id="solarArAimReadout" class="ar-pill mono">Bakış 180° G · Güneş 29°</span>
               </div>
               <div class="ar-hud-group">
-                <button type="button" id="installAppArBtn" class="ar-hud-btn ar-hud-accent" style="display:none;" title="Uygulamayı ana ekrana yükle">Uygulamayı Yükle</button>
-                <button type="button" id="solarArSensorBtn" class="ar-hud-btn ar-hud-accent" style="display:none;" title="iOS pusula ve jiroskop sensörünü etkinleştir">Pusula İzni</button>
+                <button type="button" id="installAppArBtn" class="ar-hud-btn ar-hud-accent" style="display:none;" title="Uygulamayı ana ekrana yükle">Yükle</button>
+                <button type="button" id="solarArSensorBtn" class="ar-hud-btn ar-hud-accent" style="display:none;" title="Pusula ve jiroskop sensörünü etkinleştir">Pusula İzni</button>
+                <button type="button" id="solarArGpsBtn" class="ar-hud-btn" title="Mevcut GPS konumunu al">GPS</button>
                 <button type="button" id="solarArCalibrateBtn" class="ar-hud-btn" title="Ortadaki nişangahı güneşe tutup hizalayın">Hizala</button>
                 <button type="button" id="solarArFullscreenBtn" class="ar-hud-btn">Küçült</button>
               </div>
@@ -283,8 +284,8 @@
 
               <div class="ar-action-bar">
                 <button type="button" id="solarArCameraBtn" class="btn btn-primary btn-sm">Kamerayı Aç</button>
-                <button type="button" id="solarArCaptureRoofBtn" class="ar-hud-btn" title="Nişangahı bina çatısına tutup engel açısını kaydet">Çatı Açısı Ölç</button>
-                <button type="button" id="solarArAimSunBtn" class="ar-hud-btn">Güneşe Çevir</button>
+                <button type="button" id="solarArCaptureRoofBtn" class="ar-hud-btn" title="Nişangahı bina çatısına tutup engel açısını kaydet">Çatı Ölç</button>
+                <button type="button" id="solarArAimSunBtn" class="ar-hud-btn">Güneşi Bul</button>
                 <button type="button" id="solarArToCompassBtn" class="ar-hud-btn ar-fs-only">Pusula &amp; Saat</button>
               </div>
             </div>
@@ -388,7 +389,7 @@
 
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
-  <script src="./js/solar.js?v=32"></script>
-  <script src="./js/solar-ui.js?v=32"></script>
+  <script src="./js/solar.js?v=33"></script>
+  <script src="./js/solar-ui.js?v=33"></script>
 </body>
 </html>
